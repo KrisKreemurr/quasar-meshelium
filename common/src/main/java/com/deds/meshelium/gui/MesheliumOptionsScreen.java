@@ -30,6 +30,7 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
@@ -209,6 +210,140 @@ public final class MesheliumOptionsScreen extends Screen {
     private boolean resetArmed;
     private Button resetButton;
 
+    // ------------------------------------------------------------------
+    // Quasar MC: embedded page in Quasium's Video Settings
+    // ------------------------------------------------------------------
+
+    /** Width of one full row in the vanilla options list. */
+    private static final int ROW_WIDTH = 310;
+    /** Width of one column in the vanilla options list. */
+    private static final int COLUMN_WIDTH = 150;
+
+    /** Where the rows go when this screen is a page of Video Settings; null when standalone. */
+    private record Embed(Consumer<Component> header, Consumer<AbstractWidget> big,
+                         BiConsumer<AbstractWidget, AbstractWidget> small, Runnable rebuild) {
+    }
+
+    private Embed embed;
+    /** Controls kept for the embedded grid (all built by the shared init path). */
+    private AbstractWidget embedTerrain, embedSodiumGpu, embedOcclusion, embedFog,
+            embedAdvanced, embedEnableVulkan;
+    private MultiLineTextWidget embedDevBanner;
+
+    /**
+     * Quasar MC: build this screen's settings as a page inside another options screen
+     * (Quasium's Video Settings sidebar), in the same two-column grid as its other pages.
+     * Called by name, so Quasium does not depend on Meshelium.
+     *
+     * @param host    the screen the rows live in; sub-screens return to it
+     * @param header  adds a section header
+     * @param big     adds a full-width row
+     * @param small   adds a two-column row (the second widget may be null)
+     * @param rebuild rebuilds the host page (when a row's enabled state follows another row)
+     * @return run once per client tick while the page is shown (live status line)
+     */
+    public static Runnable buildEmbeddedPage(Screen host, Consumer<Component> header,
+                                             Consumer<AbstractWidget> big,
+                                             BiConsumer<AbstractWidget, AbstractWidget> small,
+                                             Runnable rebuild) {
+        MesheliumOptionsScreen page = new MesheliumOptionsScreen(host);
+        page.embed = new Embed(header, big, small, rebuild);
+        page.init();
+        return page::tick;
+    }
+
+    /** A screen to return to from a sub-screen: the host page when embedded, this screen otherwise. */
+    private Screen returnTarget() {
+        return this.embed != null ? this.parent : this;
+    }
+
+    /** One line of text, centred in a full list row. */
+    private static final class CenteredLine extends StringWidget {
+        CenteredLine(Component text, net.minecraft.client.gui.Font font) {
+            super(text, font);
+        }
+
+        @Override
+        public void setX(int x) {
+            super.setX(x + Math.max(0, (ROW_WIDTH - getWidth()) / 2));
+        }
+    }
+
+    /** Wrapped text, centred in a full list row. */
+    private static final class CenteredText extends MultiLineTextWidget {
+        CenteredText(Component text, net.minecraft.client.gui.Font font) {
+            super(text, font);
+            setMaxWidth(ROW_WIDTH);
+            setCentered(true);
+        }
+
+        @Override
+        public void setX(int x) {
+            super.setX(x + Math.max(0, (ROW_WIDTH - getWidth()) / 2));
+        }
+    }
+
+    private StringWidget line(Component text) {
+        return this.embed != null ? new CenteredLine(text, this.font) : new StringWidget(text, this.font);
+    }
+
+    private MultiLineTextWidget text(Component text) {
+        return this.embed != null ? new CenteredText(text, this.font)
+                : new MultiLineTextWidget(text, this.font).setMaxWidth(BANNER_MAX_WIDTH).setCentered(true);
+    }
+
+    /** Adds wrapped text, plus blank rows under it so a long banner does not run into the next row. */
+    private void embedText(Embed e, MultiLineTextWidget widget, Component message) {
+        e.big().accept(widget);
+        int lines = this.font.split(message, ROW_WIDTH).size();
+        for (int i = 0; i < (lines - 1) / 2; i++) {
+            e.big().accept(new StringWidget(Component.empty(), this.font));
+        }
+    }
+
+    /** Lays the page out in the host's grid, once the shared init path has built every widget. */
+    private void emitEmbedded(Embed e) {
+        e.header().accept(this.getTitle());
+        e.big().accept(this.statusLine);
+        if (this.sodiumVersionLine != null) {
+            embedText(e, this.sodiumVersionLine, this.sodiumVersionLine.getMessage());
+        }
+        if (this.memoryLine != null) {
+            e.big().accept(this.memoryLine);
+        }
+        if (this.gateBanner != null) {
+            embedText(e, this.gateBanner, this.gateBanner.getMessage());
+        }
+        if (this.embedEnableVulkan != null) {
+            this.embedEnableVulkan.setWidth(ROW_WIDTH);
+            e.big().accept(this.embedEnableVulkan);
+        }
+        if (this.embedDevBanner != null) {
+            embedText(e, this.embedDevBanner, this.embedDevBanner.getMessage());
+        }
+        for (AbstractWidget w : new AbstractWidget[] {this.embedTerrain, this.embedSodiumGpu,
+                this.embedOcclusion, this.embedFog, this.embedAdvanced, this.resetButton}) {
+            if (w != null) {
+                w.setWidth(COLUMN_WIDTH);
+            }
+        }
+        // The terrain switch only exists without Sodium; GPU Visibility always does.
+        if (this.embedTerrain != null) {
+            e.small().accept(this.embedTerrain, this.embedSodiumGpu);
+        } else {
+            e.small().accept(this.embedSodiumGpu, null);
+        }
+        // The cap keeps its number box: past 96 is reachable only by typing, on purpose.
+        e.small().accept(this.capSlider, this.capBox);
+        // Each mode beside the slider it governs. The two other number boxes are
+        // left out here: their sliders already reach every value.
+        if (this.embedOcclusion != null) {
+            e.small().accept(this.embedOcclusion, this.occlusionSlider);
+        }
+        e.small().accept(this.embedFog, this.fogSlider);
+        e.small().accept(this.embedAdvanced, this.resetButton);
+    }
+
     /**
      * Open this screen from the {@code /meshelium} command, on the client
      * thread.
@@ -358,7 +493,11 @@ public final class MesheliumOptionsScreen extends Screen {
         if (this.gateAtInit == MesheliumGate.State.UNKNOWN
                 && MesheliumGate.state() != MesheliumGate.State.UNKNOWN
                 && this.minecraft != null) {
-            this.minecraft.gui.setScreen(new MesheliumOptionsScreen(this.parent));
+            if (this.embed != null) {
+                this.embed.rebuild().run();
+            } else {
+                this.minecraft.gui.setScreen(new MesheliumOptionsScreen(this.parent));
+            }
             return;
         }
         if (this.statusLine != null) {
@@ -576,7 +715,7 @@ public final class MesheliumOptionsScreen extends Screen {
         this.minecraft.options.preferredGraphicsBackend().set(PreferredGraphicsApi.VULKAN);
         this.minecraft.options.save();
         this.minecraft.gui.setScreen(new MesheliumPopupScreen(
-                MesheliumPopupScreen.Variant.RESTART_REQUIRED, this));
+                MesheliumPopupScreen.Variant.RESTART_REQUIRED, returnTarget()));
     }
 
     // ------------------------------------------------------------------
@@ -630,7 +769,7 @@ public final class MesheliumOptionsScreen extends Screen {
         // 1. Status header: is Meshelium rendering, right now? (tick()
         // keeps the section count live; tooltip defines chunk sections.)
         this.statusLine = this.layout.addChild(
-                new StringWidget(buildStatusLine(), this.font), s -> s.paddingTop(2));
+                line(buildStatusLine()), s -> s.paddingTop(2));
         this.statusLine.setTooltip(Tooltip.create(
                 Component.translatable("meshelium.options.tooltip.status")));
 
@@ -651,9 +790,7 @@ public final class MesheliumOptionsScreen extends Screen {
                                 installedSodium, MesheliumSodiumVersion.BUILT_AGAINST)
                                 .withStyle(ChatFormatting.YELLOW);
                 this.sodiumVersionLine = this.layout.addChild(
-                        new MultiLineTextWidget(versionLine, this.font)
-                                .setMaxWidth(BANNER_MAX_WIDTH)
-                                .setCentered(true), s -> s.paddingTop(1));
+                        text(versionLine), s -> s.paddingTop(1));
             }
         }
 
@@ -669,7 +806,7 @@ public final class MesheliumOptionsScreen extends Screen {
         // was drawing the world, which is a number that can only mislead.
         if (!sodium) {
             this.memoryLine = this.layout.addChild(
-                    new StringWidget(memoryStatus(), this.font), s -> s.paddingTop(1));
+                    line(memoryStatus()), s -> s.paddingTop(1));
         }
 
         // Gate banner: WHY the rows below are locked, by exact cause —
@@ -695,10 +832,9 @@ public final class MesheliumOptionsScreen extends Screen {
                 case VULKAN_MESH_SHADERS -> throw new AssertionError(
                         "gateLocked is false for " + gate);
             };
-            this.gateBanner = this.layout.addChild(new MultiLineTextWidget(
-                    Component.translatable(reasonKey).withStyle(ChatFormatting.YELLOW), this.font)
-                    .setMaxWidth(BANNER_MAX_WIDTH)
-                    .setCentered(true), s -> s.paddingTop(2));
+            this.gateBanner = this.layout.addChild(text(
+                    Component.translatable(reasonKey).withStyle(ChatFormatting.YELLOW)),
+                    s -> s.paddingTop(2));
             // The button covers plain GL and Sodium-on-GL alike; the
             // broken-promise rule is unchanged. Not on a loader whose jar
             // has no adapter (none of the shipped ones since 2026-09-14,
@@ -712,6 +848,7 @@ public final class MesheliumOptionsScreen extends Screen {
                 enable.setTooltip(Tooltip.create(
                         Component.translatable("meshelium.options.tooltip.enable_vulkan")));
                 this.layout.addChild(enable);
+                this.embedEnableVulkan = enable;
             }
         }
         // THE CENSUS IS PER SHAPE, over the rows this screen actually
@@ -733,10 +870,8 @@ public final class MesheliumOptionsScreen extends Screen {
                 ? maxRdOverridden || fogOverridden || sodiumGpuOverridden
                 : terrainOverridden || maxRdOverridden || occlusionOverridden || fogOverridden;
         if (devOverride) {
-            this.layout.addChild(new MultiLineTextWidget(
-                    Component.translatable("meshelium.options.dev_override"), this.font)
-                    .setMaxWidth(BANNER_MAX_WIDTH)
-                    .setCentered(true));
+            this.embedDevBanner = this.layout.addChild(
+                    text(Component.translatable("meshelium.options.dev_override")));
         }
 
         // 1a. THE MASTER SWITCH, first because it governs every row below
@@ -776,6 +911,7 @@ public final class MesheliumOptionsScreen extends Screen {
         terrain.setTooltip(tip(this.gateLocked, "meshelium.options.tooltip.terrain",
                 "meshelium.options.applies.now"));
         this.layout.addChild(terrain, s -> s.paddingBottom(4));
+        this.embedTerrain = terrain;
         }
 
         // 2. The setting players actually touch. (The retention toggle
@@ -819,6 +955,7 @@ public final class MesheliumOptionsScreen extends Screen {
                 adapterArmed ? "meshelium.options.applies.now"
                         : "meshelium.options.applies.sodium_gpu_held")));
         this.layout.addChild(sodiumGpu, s -> s.paddingTop(4));
+        this.embedSodiumGpu = sodiumGpu;
 
         // 3. Occlusion culling — BACK AT 1.1, as Auto/On/Off.
         //
@@ -869,6 +1006,7 @@ public final class MesheliumOptionsScreen extends Screen {
         occlusion.setTooltip(tip(this.gateLocked, "meshelium.options.tooltip.occlusion",
                 "meshelium.options.applies.now"));
         this.layout.addChild(occlusion);
+        this.embedOcclusion = occlusion;
 
         // The Auto crossover. Only meaningful in Auto, so it greys out in
         // On/Off rather than vanishing: a row that disappears makes the
@@ -930,6 +1068,7 @@ public final class MesheliumOptionsScreen extends Screen {
         fog.active = !fogOverridden;
         fog.setTooltip(tipAlways("meshelium.options.tooltip.fog", "meshelium.options.applies.now"));
         this.layout.addChild(fog, s -> s.paddingTop(4));
+        this.embedFog = fog;
 
         boolean fogSliderActive = !fogOverridden
                 && config.fogMode == MesheliumConfig.FogMode.SCALED;
@@ -978,7 +1117,7 @@ public final class MesheliumOptionsScreen extends Screen {
                                 Component.translatable("meshelium.options.reset"));
                     }
                     if (this.minecraft != null) {
-                        this.minecraft.gui.setScreen(new MesheliumAdvancedScreen(this));
+                        this.minecraft.gui.setScreen(new MesheliumAdvancedScreen(returnTarget()));
                     }
                 })
                 .width(WIDGET_WIDTH).build();
@@ -987,6 +1126,7 @@ public final class MesheliumOptionsScreen extends Screen {
                     Component.translatable("meshelium.options.tooltip.advanced.sodium")));
         }
         this.layout.addChild(advanced, s -> s.paddingTop(6));
+        this.embedAdvanced = advanced;
 
         // Reset. TWO CLICKS on purpose: the first arms and relabels, the
         // second does it. A single click would be one slip away from wiping
@@ -1035,6 +1175,13 @@ public final class MesheliumOptionsScreen extends Screen {
         // Never locked: resetting is how a player recovers from a bad value
         // even on a gate-locked screen, and it cannot make the gate worse.
         this.layout.addChild(this.resetButton, s -> s.paddingTop(6));
+
+        // Quasar MC: as a Video Settings page the host lays the rows out, and its own
+        // Done button closes the whole screen.
+        if (this.embed != null) {
+            emitEmbedded(this.embed);
+            return;
+        }
 
         this.layout.addChild(Button.builder(CommonComponents.GUI_DONE, b -> this.onClose())
                 .width(WIDGET_WIDTH).build(), s -> s.paddingTop(4));
@@ -1309,6 +1456,10 @@ public final class MesheliumOptionsScreen extends Screen {
      * new instance carrying the same parent is vanilla's own idiom.</p>
      */
     private void rebuildOcclusionRows() {
+        if (this.embed != null) {
+            this.embed.rebuild().run();
+            return;
+        }
         this.minecraft.gui.setScreen(new MesheliumOptionsScreen(this.parent));
     }
 
