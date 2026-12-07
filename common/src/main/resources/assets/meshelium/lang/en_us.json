@@ -37,6 +37,7 @@
   "meshelium.options.tooltip.fog_end_custom": "Type an exact percentage, 50 to 200.",
   "meshelium.options.advanced": "Advanced...",
   "meshelium.options.advanced.title": "Meshelium Advanced",
+  "meshelium.options.advanced.section": "Advanced Options",
   "meshelium.options.advanced.locked": "Meshelium is not running, so these settings will not do anything until it is. See the main Meshelium settings screen for why.",
   "meshelium.options.advanced.locked.sodium": "Sodium builds the chunks and Meshelium draws them. Only the settings that still do something are shown here. Settings that only change how Meshelium builds chunks are hidden, because Sodium does that job. They come back if you remove Sodium.",
   "meshelium.options.advanced.locked.sodium_off": "Sodium is building the chunks and Meshelium is not drawing them, so these settings do nothing for now - except the startup notice at the bottom, which works on every renderer. The main Meshelium screen says why. Settings that only change how Meshelium builds chunks are hidden, because Sodium does that job. They come back if you remove Sodium.",
