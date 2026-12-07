@@ -112,6 +112,50 @@ public class MesheliumAdvancedScreen extends Screen {
      */
     private final boolean sodium;
 
+    /** Quasar MC: set while this screen only hands its rows to the host page (see {@link #buildEmbeddedRows}). */
+    private java.util.List<net.minecraft.client.gui.components.AbstractWidget> embeddedRows;
+
+    /**
+     * Quasar MC: this screen's rows as an "Advanced Options" section of Meshelium's page inside
+     * Quasium's Video Settings. Banners and sliders get a full row; switches go two to a row.
+     */
+    public static void buildEmbeddedRows(Screen host,
+            java.util.function.Consumer<net.minecraft.client.gui.components.AbstractWidget> big,
+            java.util.function.BiConsumer<net.minecraft.client.gui.components.AbstractWidget,
+                    net.minecraft.client.gui.components.AbstractWidget> small,
+            int rowWidth, int columnWidth) {
+        MesheliumAdvancedScreen page = new MesheliumAdvancedScreen(host);
+        page.embeddedRows = new java.util.ArrayList<>();
+        page.init();
+        net.minecraft.client.gui.components.AbstractWidget pending = null;
+        for (net.minecraft.client.gui.components.AbstractWidget w : page.embeddedRows) {
+            boolean wide = w instanceof MultiLineTextWidget || w instanceof AbstractSliderButton;
+            if (wide) {
+                if (pending != null) {
+                    small.accept(pending, null);
+                    pending = null;
+                }
+                if (w instanceof MultiLineTextWidget text) {
+                    text.setMaxWidth(rowWidth);
+                } else {
+                    w.setWidth(rowWidth);
+                }
+                big.accept(w);
+            } else {
+                w.setWidth(columnWidth);
+                if (pending == null) {
+                    pending = w;
+                } else {
+                    small.accept(pending, w);
+                    pending = null;
+                }
+            }
+        }
+        if (pending != null) {
+            small.accept(pending, null);
+        }
+    }
+
     public MesheliumAdvancedScreen(Screen parent) {
         super(Component.translatable("meshelium.options.advanced.title"));
         this.parent = parent;
@@ -302,7 +346,8 @@ public class MesheliumAdvancedScreen extends Screen {
                 Component.translatable("meshelium.options.farfield"),
                 b -> {
                     if (this.minecraft != null) {
-                        this.minecraft.gui.setScreen(new MesheliumFarFieldScreen(this));
+                        this.minecraft.gui.setScreen(new MesheliumFarFieldScreen(
+                                this.embeddedRows != null ? this.parent : this));
                     }
                 }).width(WIDGET_WIDTH).build();
         farField.setTooltip(Tooltip.create(
@@ -410,6 +455,11 @@ public class MesheliumAdvancedScreen extends Screen {
                 Component.translatable("meshelium.options.tooltip.popup"),
                 "meshelium.options.applies.restart")));
         rows.addChild(popup);
+
+        if (this.embeddedRows != null) {
+            rows.visitWidgets(this.embeddedRows::add);
+            return;
+        }
 
         // The scrolling middle: the rows wrapped in vanilla's own scroll
         // container (RestrictionsScreen's exact recipe, including seeding

@@ -341,7 +341,11 @@ public final class MesheliumOptionsScreen extends Screen {
             e.small().accept(this.embedOcclusion, this.occlusionSlider);
         }
         e.small().accept(this.embedFog, this.fogSlider);
-        e.small().accept(this.embedAdvanced, this.resetButton);
+        // Quasar MC: the Advanced screen's rows are a section of this page instead of a button.
+        e.small().accept(this.resetButton, null);
+        e.header().accept(Component.translatableWithFallback("meshelium.options.advanced.section",
+                "Advanced Options"));
+        MesheliumAdvancedScreen.buildEmbeddedRows(this.parent, e.big(), e.small(), ROW_WIDTH, COLUMN_WIDTH);
     }
 
     /**
