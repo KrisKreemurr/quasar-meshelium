@@ -3224,6 +3224,17 @@ public final class TerrainDrawer {
         int n = snap.maxSlot() + 1; // slot-indexed since the incremental snapshot
         int runCountTotal = 0;
         int visibleSections = 0;
+        // Quasar MC: sun shadow maps keep faces by the light's direction (see QuadFacing.facesLight)
+        boolean[] lightMask = null;
+        if (quasarPortalPass && com.deds.meshelium.quasar.QuasarPortalHook.lightFacing) {
+            float lx = com.deds.meshelium.quasar.QuasarPortalHook.lightX;
+            float ly = com.deds.meshelium.quasar.QuasarPortalHook.lightY;
+            float lz = com.deds.meshelium.quasar.QuasarPortalHook.lightZ;
+            lightMask = new boolean[TerrainResidency.DrawSnapshot.BUCKETS];
+            for (int b = 0; b < lightMask.length; b++) {
+                lightMask[b] = QuadFacing.byIndex(b).facesLight(lx, ly, lz);
+            }
+        }
 
         // Quasar MC: a portal view sees a narrow frustum, so test whole regions (8x4x8 sections) first and only
         // walk the sections of visible regions. The main view keeps the plain slot walk.
@@ -3273,7 +3284,7 @@ public final class TerrainDrawer {
                 if (count == 0) {
                     continue; // empty bucket never breaks contiguity
                 }
-                if (QuadFacing.byIndex(b).visibleFrom(relX, relY, relZ)) {
+                if (lightMask != null ? lightMask[b] : QuadFacing.byIndex(b).visibleFrom(relX, relY, relZ)) {
                     int start = d[o + 4 + b];
                     if (runLen > 0 && runFirst + runLen == start) {
                         runLen += count; // contiguous with the open run

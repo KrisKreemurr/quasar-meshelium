@@ -23,6 +23,13 @@ public final class QuasarPortalHook {
      */
     public static volatile int portalRenderDistance = Integer.MAX_VALUE;
     
+    /**
+     * Set by Quasium around a sun shadow-map {@link #drawTerrain}: faces are then kept by whether they face this
+     * light direction (towards the light), not by which side of them the camera is on. Clear it afterwards.
+     */
+    public static volatile boolean lightFacing;
+    public static volatile float lightX, lightY, lightZ;
+
     private static boolean failed;
 
     /**

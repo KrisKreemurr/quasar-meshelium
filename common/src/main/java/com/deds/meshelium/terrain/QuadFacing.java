@@ -74,4 +74,23 @@ public enum QuadFacing {
             case UNASSIGNED -> true;
         };
     }
+
+    /**
+     * Quasar MC: the gate for a directional light (sun shadow maps). An orthographic light sees a face by its
+     * direction alone, wherever the section is: the camera-side test above drops sun-facing faces of sections
+     * past the light camera's position (e.g. hill tops higher than a low sun's camera), which leaked light.
+     * {@code lx, ly, lz} point towards the light. Edge-on faces are skipped (they rasterize nothing).
+     */
+    public boolean facesLight(float lx, float ly, float lz) {
+        final float e = 1e-4f;
+        return switch (this) {
+            case POS_X -> lx > e;
+            case POS_Y -> ly > e;
+            case POS_Z -> lz > e;
+            case NEG_X -> lx < -e;
+            case NEG_Y -> ly < -e;
+            case NEG_Z -> lz < -e;
+            case UNASSIGNED -> true;
+        };
+    }
 }
