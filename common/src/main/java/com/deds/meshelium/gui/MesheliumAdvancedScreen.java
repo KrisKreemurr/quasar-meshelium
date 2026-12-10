@@ -308,9 +308,11 @@ public class MesheliumAdvancedScreen extends Screen {
                 chunks -> {
                     config.smartLeavesChunks = chunks;
                     config.save();
-                }, !this.gateLocked);
-        smartLeaves.setTooltip(tip("meshelium.options.tooltip.smart_leaves",
-                "meshelium.options.applies.new_builds"));
+                }, !this.gateLocked || quasarVanillaLeaves());
+        smartLeaves.setTooltip(this.gateLocked && quasarVanillaLeaves()
+                ? net.minecraft.client.gui.components.Tooltip.create(net.minecraft.network.chat.Component.translatable(
+                        "meshelium.options.tooltip.smart_leaves"))
+                : tip("meshelium.options.tooltip.smart_leaves", "meshelium.options.applies.new_builds"));
         rows.addChild(smartLeaves);
 
         CullDistanceSlider solidLeaves = new CullDistanceSlider(
@@ -617,6 +619,20 @@ public class MesheliumAdvancedScreen extends Screen {
         // snapshot, which is what keeps its own back-out fix working.
         if (this.minecraft != null) {
             this.minecraft.gui.setScreen(this.parent);
+        }
+    }
+
+    /**
+     * Quasar MC: on GPUs without mesh shaders Quasium applies Smart Leaves to vanilla's terrain builds
+     * (VanillaSmartLeaves), so the slider stays live there.
+     */
+    private static boolean quasarVanillaLeaves() {
+        try {
+            Class.forName("io.github.kriskreemurr.quasarmc.quasium.light.VanillaSmartLeaves", false,
+                    MesheliumAdvancedScreen.class.getClassLoader());
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 }
