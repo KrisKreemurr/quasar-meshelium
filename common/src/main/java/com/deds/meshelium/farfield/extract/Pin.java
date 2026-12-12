@@ -852,8 +852,8 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
          * one silently.
          */
         private Holder<Biome> pinNoiseBiome(int qx, int qy, int qz) {
-            int dx = Mth.clamp(QuartPos.toSection(qx) - chunkX, -1, 1);
-            int dz = Mth.clamp(QuartPos.toSection(qz) - chunkZ, -1, 1);
+            int dx = Math.clamp(QuartPos.toSection(qx) - chunkX, -1, 1);
+            int dz = Math.clamp(QuartPos.toSection(qz) - chunkZ, -1, 1);
             // Phase 3: a neighbour whose GEOMETRY is a strip (or, for a
             // corner, nothing at all) can still answer its own biome
             // exactly, from the frozen containers the finish grabbed.
@@ -883,8 +883,8 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
             int baseQx = QuartPos.fromSection(chunkX + dx);
             int baseQz = QuartPos.fromSection(chunkZ + dz);
             return owner.getNoiseBiome(
-                    Mth.clamp(qx, baseQx, baseQx + 3), qy,
-                    Mth.clamp(qz, baseQz, baseQz + 3));
+                    Math.clamp(qx, baseQx, baseQx + 3), qy,
+                    Math.clamp(qz, baseQz, baseQz + 3));
         }
 
         /** The pin-graph chunk at a one-step offset, or null. */

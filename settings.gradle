@@ -30,5 +30,6 @@ plugins {
 
 rootProject.name = 'meshelium'
 
-include 'fabric'
+// Quasar MC (quasar/26.4): NeoForge only; the Fabric loader project isn't configured for 26.4.
+// include 'fabric'
 include 'neoforge'

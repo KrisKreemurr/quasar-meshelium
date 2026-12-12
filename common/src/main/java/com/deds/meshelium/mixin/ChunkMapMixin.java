@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
  * follow-the-client-option chain ({@code IntegratedServer.tickServer} →
  * {@code PlayerList.setViewDistance} → {@code ServerChunkCache
  * .setViewDistance}, none of which clamp upward — all bytecode-verified)
- * finally hits a literal: {@code Mth.clamp(i, 2, 32)} (bipush 32, the only
+ * finally hits a literal: {@code Math.clamp(i, 2, 32)} (bipush 32, the only
  * int-32 constant in the method). Without widening it, a client option of
  * 64 still tracks/sends chunks only to 32 — and because
  * {@code Options.getEffectiveRenderDistance()} is

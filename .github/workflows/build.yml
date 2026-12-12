@@ -1,4 +1,4 @@
-# Quasar Meshelium: builds the 26.3 NeoForge jar on every push.
+# Quasar Meshelium: builds the 26.4 NeoForge jar (quasar/26.4 branch) on every push.
 name: build
 on:
   push:
@@ -24,11 +24,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: false
-      - name: Build 26.3 (NeoForge)
+      - name: Build 26.4 (NeoForge)
         run: |
           chmod +x gradlew
           for i in 1 2 3; do
-            ./gradlew :neoforge:build -Pmc=26.3 --stacktrace && break
+            ./gradlew :neoforge:build -Pmc=26.4 --stacktrace && break
             echo "build attempt $i failed, retrying"; sleep 20
           done
           mkdir -p out
@@ -38,5 +38,5 @@ jobs:
           test -n "$(ls out/*.jar 2>/dev/null)"
       - uses: actions/upload-artifact@v4
         with:
-          name: quasar-meshelium-26.3
+          name: quasar-meshelium-26.4
           path: out/*.jar

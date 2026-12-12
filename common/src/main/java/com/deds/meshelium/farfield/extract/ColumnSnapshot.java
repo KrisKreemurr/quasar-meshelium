@@ -238,7 +238,7 @@ final class ColumnSnapshot {
         Holder<Biome> noiseBiome(int qx, int qy, int qz) {
             int lowQuart = QuartPos.fromBlock(minY);
             int highQuart = lowQuart + QuartPos.fromBlock(height) - 1;
-            int quartY = Mth.clamp(qy, lowQuart, highQuart);
+            int quartY = Math.clamp(qy, lowQuart, highQuart);
             int index = (QuartPos.toBlock(quartY) >> 4) - minSectionY;
             if (index < 0 || index >= bySection.size()) {
                 return null;

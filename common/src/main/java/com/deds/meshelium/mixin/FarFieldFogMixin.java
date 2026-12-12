@@ -323,7 +323,7 @@ abstract class FarFieldFogMixin {
         // The render-distance ramp, re-derived exactly as vanilla derives
         // it (FogRenderer.setupFog ip 118-149) at the new horizon.
         data.renderDistanceEnd = farEnd;
-        data.renderDistanceStart = farEnd - Mth.clamp(farEnd / 10.0f, 4.0f, 64.0f);
+        data.renderDistanceStart = farEnd - Math.clamp(farEnd / 10.0f, 4.0f, 64.0f);
 
         // The atmospheric ramp, scaled by the factor the horizon grew by
         // so the haze keeps the same strength at the same fraction of the

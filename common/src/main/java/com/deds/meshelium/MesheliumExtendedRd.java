@@ -88,7 +88,7 @@ import net.minecraft.network.chat.Component;
  * {@code PlayerList.setViewDistance}, bytecode ip 112-181). The two REAL
  * caps live deeper, each widened by a gated {@code @ModifyConstant}:
  * <ul>
- *   <li>{@code ChunkMap.setServerViewDistance}: {@code Mth.clamp(i, 2,
+ *   <li>{@code ChunkMap.setServerViewDistance}: {@code Math.clamp(i, 2,
  *       32)} ({@code ChunkMapMixin});</li>
  *   <li>{@code DistanceManager.<init>}: {@code new PlayerTicketTracker(
  *       this, 32)} — the tracker's {@code maxDistance} bounds how far
