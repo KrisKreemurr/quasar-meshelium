@@ -11,8 +11,9 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
-import net.minecraft.client.renderer.oit.OitRenderPassProvider;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.oit.OitStage;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -56,12 +57,15 @@ abstract class ChunkSectionsToRenderMixin {
             method = "renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;"
                     + "Lcom/mojang/renderpearl/api/commands/RenderPass;"
                     + "Lcom/mojang/renderpearl/api/textures/GpuSampler;"
-                    + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;Z)V",
+                    + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;"
+                    + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender$ImprovedFogTextures;ZZ)V",
             at = @At("HEAD"),
             cancellable = true
     )
     private void meshelium$replaceTerrainGroups(ChunkSectionLayerGroup group, RenderPass pass,
-            GpuSampler sampler, GpuTextureView atlasView, boolean wireframe, CallbackInfo ci) {
+            GpuSampler sampler, GpuTextureView atlasView,
+            ChunkSectionsToRender.@Nullable ImprovedFogTextures improvedFog, boolean wireframe,
+            boolean hasWaterMask, CallbackInfo ci) {
         if (wireframe || !TerrainKillSwitch.armed()) {
             return;
         }
@@ -83,11 +87,14 @@ abstract class ChunkSectionsToRenderMixin {
             method = "renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;"
                     + "Lcom/mojang/renderpearl/api/commands/RenderPass;"
                     + "Lcom/mojang/renderpearl/api/textures/GpuSampler;"
-                    + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;Z)V",
+                    + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;"
+                    + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender$ImprovedFogTextures;ZZ)V",
             at = @At("TAIL")
     )
     private void meshelium$afterOpaqueTerrain(ChunkSectionLayerGroup group, RenderPass pass,
-            GpuSampler sampler, GpuTextureView atlasView, boolean wireframe, CallbackInfo ci) {
+            GpuSampler sampler, GpuTextureView atlasView,
+            ChunkSectionsToRender.@Nullable ImprovedFogTextures improvedFog, boolean wireframe,
+            boolean hasWaterMask, CallbackInfo ci) {
         TerrainKillSwitch.afterRenderGroup(group);
         // Quasar MC: vanilla drew the opaque group (Meshelium had nothing to draw yet - the first frames in a world
         // entered through a portal). Portal views and the crossing stand-in still need their after-opaque point, or
@@ -102,19 +109,24 @@ abstract class ChunkSectionsToRenderMixin {
         }
     }
 
+    // 26.4: improved transparency draws translucent terrain through renderLayers with an OIT stage
+    // (LevelRenderer.executeOit), once per stage; skip all of them when Meshelium drew it.
     @Inject(
-            method = "renderOit(Lcom/mojang/renderpearl/api/textures/GpuSampler;"
-                    + "Lnet/minecraft/client/renderer/oit/OitStage;"
-                    + "Lnet/minecraft/client/renderer/oit/OitRenderPassProvider$Parameters;"
+            method = "renderLayers([Lnet/minecraft/client/renderer/chunk/ChunkSectionLayer;"
+                    + "Lcom/mojang/renderpearl/api/textures/GpuSampler;"
+                    + "Lcom/mojang/renderpearl/api/commands/RenderPass;"
                     + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;"
-                    + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;)V",
+                    + "Lcom/mojang/renderpearl/api/textures/GpuTextureView;"
+                    + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender$ImprovedFogTextures;"
+                    + "ZLnet/minecraft/client/renderer/oit/OitStage;Z)V",
             at = @At("HEAD"),
             cancellable = true
     )
-    private void meshelium$skipOitTerrainWhenDrawn(GpuSampler sampler, OitStage stage,
-            OitRenderPassProvider.Parameters parameters, GpuTextureView atlasView,
-            GpuTextureView lightmapView, CallbackInfo ci) {
-        if (TerrainKillSwitch.translucentOwnedThisFrame()) {
+    private void meshelium$skipOitTerrainWhenDrawn(ChunkSectionLayer[] layers, GpuSampler sampler,
+            RenderPass pass, GpuTextureView atlasView, GpuTextureView lightmapView,
+            ChunkSectionsToRender.@Nullable ImprovedFogTextures improvedFog, boolean wireframe,
+            @Nullable OitStage stage, boolean hasWaterMask, CallbackInfo ci) {
+        if (stage != null && TerrainKillSwitch.translucentOwnedThisFrame()) {
             ci.cancel();
         }
     }

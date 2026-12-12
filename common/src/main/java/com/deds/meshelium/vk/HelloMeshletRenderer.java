@@ -168,7 +168,7 @@ public final class HelloMeshletRenderer {
         // Own pass, same attachments, no clears → loadOp LOAD on both
         // (Q1.3); vanilla's pass ctor sets viewport+scissor; close() ends
         // rendering and emits the full memory barrier (Q3.3).
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium hello meshlet",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium hello meshlet", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;

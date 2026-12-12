@@ -375,7 +375,7 @@ abstract class LevelRendererMixin {
                 return;
             }
             GpuTextureView atlasView = Minecraft.getInstance().getTextureManager()
-                    .getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+                    .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
             if (atlasView == null) {
                 return; // drawer would refuse a null atlas — vanilla preps
             }

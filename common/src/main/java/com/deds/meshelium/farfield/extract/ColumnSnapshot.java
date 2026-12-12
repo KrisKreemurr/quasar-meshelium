@@ -209,12 +209,10 @@ final class ColumnSnapshot {
     }
 
     /**
-     * One captured column's biomes, addressable in QUART coordinates -
-     * a transcription of {@code ChunkAccess.getNoiseBiome(int, int, int)}
-     * (javap ip 0-64: clamp the quart y into
-     * {@code [QuartPos.fromBlock(minY), that + QuartPos.fromBlock(height)
-     * - 1]}, take the section of {@code QuartPos.toBlock(clamped)}, then
-     * {@code section.getNoiseBiome(qx & 3, qy & 3, qz & 3)}) over
+     * One captured column's biomes, addressable in BLOCK coordinates - a
+     * transcription of 26.4's {@code ChunkAccess.getBiome(int, int, int)}
+     * (biomes are stored per block from 26.4: clamp y into the column,
+     * take its section, then {@code get(x & 15, y & 15, z & 15)}) over
      * captured containers instead of a live chunk's.
      *
      * <p>Immutable after construction; every field is written on the
@@ -234,18 +232,16 @@ final class ColumnSnapshot {
             this.bySection = bySection;
         }
 
-        /** The biome at a quart position, or null when unanswerable. */
-        Holder<Biome> noiseBiome(int qx, int qy, int qz) {
-            int lowQuart = QuartPos.fromBlock(minY);
-            int highQuart = lowQuart + QuartPos.fromBlock(height) - 1;
-            int quartY = Math.clamp(qy, lowQuart, highQuart);
-            int index = (QuartPos.toBlock(quartY) >> 4) - minSectionY;
+        /** The biome at a block position, or null when unanswerable. */
+        Holder<Biome> biome(int x, int y, int z) {
+            int clampedY = Math.clamp(y, minY, minY + height - 1);
+            int index = (clampedY >> 4) - minSectionY;
             if (index < 0 || index >= bySection.size()) {
                 return null;
             }
             PalettedContainerRO<Holder<Biome>> container = bySection.get(index);
             return container == null ? null
-                    : container.get(qx & 3, quartY & 3, qz & 3);
+                    : container.get(x & 15, clampedY & 15, z & 15);
         }
     }
 }

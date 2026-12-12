@@ -58,7 +58,6 @@ import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineMultisampleStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRasterizationConservativeStateCreateInfoEXT;
 import org.lwjgl.vulkan.VkPipelineRasterizationStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineRenderingCreateInfoKHR;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPipelineViewportStateCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
@@ -2397,11 +2396,6 @@ public final class TerrainOcclusion {
                 .sType$Default()
                 .pDynamicStates(stack.ints(VK10.VK_DYNAMIC_STATE_SCISSOR, VK10.VK_DYNAMIC_STATE_VIEWPORT));
 
-        VkPipelineRenderingCreateInfoKHR renderingInfo = VkPipelineRenderingCreateInfoKHR.calloc(stack)
-                .sType$Default()
-                .colorAttachmentCount(1)
-                .pColorAttachmentFormats(stack.ints(vkColorFormat))
-                .depthAttachmentFormat(vkDepthFormat);
 
         int stageCount = taskModule != 0L ? 3 : 2;
         VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(stageCount, stack);
@@ -2427,7 +2421,6 @@ public final class TerrainOcclusion {
         VkGraphicsPipelineCreateInfo.Buffer createInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);
         createInfo.get(0)
                 .sType$Default()
-                .pNext(renderingInfo.address())
                 .pStages(stages)
                 .stageCount(stageCount)
                 .pViewportState(viewportState)
@@ -2437,7 +2430,8 @@ public final class TerrainOcclusion {
                 .pColorBlendState(blendState)
                 .pDynamicState(dynamicState)
                 .layout(pipelineLayout)
-                .renderPass(0L); // dynamic rendering
+                .renderPass(CompatRenderPass.get(vk, vkColorFormat, vkDepthFormat))
+                .subpass(0); // 26.4: a VkRenderPass, not dynamic rendering (CompatRenderPass)
 
         LongBuffer pipelines = stack.mallocLong(1);
         checkVk(VK10.vkCreateGraphicsPipelines(vk, 0L, createInfo, null, pipelines),
@@ -2498,11 +2492,6 @@ public final class TerrainOcclusion {
                 .sType$Default()
                 .pDynamicStates(stack.ints(VK10.VK_DYNAMIC_STATE_SCISSOR, VK10.VK_DYNAMIC_STATE_VIEWPORT));
 
-        VkPipelineRenderingCreateInfoKHR renderingInfo = VkPipelineRenderingCreateInfoKHR.calloc(stack)
-                .sType$Default()
-                .colorAttachmentCount(1)
-                .pColorAttachmentFormats(stack.ints(vkColorFormat))
-                .depthAttachmentFormat(vkDepthFormat);
 
         VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(2, stack);
         stages.get(0)
@@ -2519,7 +2508,6 @@ public final class TerrainOcclusion {
         VkGraphicsPipelineCreateInfo.Buffer createInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);
         createInfo.get(0)
                 .sType$Default()
-                .pNext(renderingInfo.address())
                 .pStages(stages)
                 .stageCount(2)
                 .pViewportState(viewportState)
@@ -2529,7 +2517,8 @@ public final class TerrainOcclusion {
                 .pColorBlendState(blendState)
                 .pDynamicState(dynamicState)
                 .layout(pipelineLayout)
-                .renderPass(0L); // dynamic rendering
+                .renderPass(CompatRenderPass.get(vk, vkColorFormat, vkDepthFormat))
+                .subpass(0); // 26.4: a VkRenderPass, not dynamic rendering (CompatRenderPass)
 
         LongBuffer pipelines = stack.mallocLong(1);
         checkVk(VK10.vkCreateGraphicsPipelines(vk, 0L, createInfo, null, pipelines),

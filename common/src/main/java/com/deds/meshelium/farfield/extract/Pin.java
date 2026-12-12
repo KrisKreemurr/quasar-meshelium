@@ -18,7 +18,6 @@ import net.minecraft.world.level.CardinalLighting;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -176,13 +175,6 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
     final boolean realLight;
     /** Vanilla's Biome Blend radius at capture; see {@link PinTintView}. */
     final int biomeBlendRadius;
-    /**
-     * The level's own {@code BiomeManager}, captured for its
-     * {@code biomeZoomSeed}. {@link PinTintView} re-points it at the pin
-     * graph with {@code withDifferentSource}, which is how the pin gets
-     * vanilla's exact quart-to-block zoom without reading the level.
-     */
-    final BiomeManager levelBiomes;
 
     // ------------------------------------------------------------------
     // Finish-time fields (game thread, at triage, before the worker
@@ -312,7 +304,6 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
         this.keepUnderwaterPlants = settings.keepUnderwaterPlants();
         this.realLight = settings.realLight();
         this.biomeBlendRadius = settings.biomeBlendRadius();
-        this.levelBiomes = chunk.getLevel().getBiomeManager();
         LevelLightEngine engine = chunk.getLevel().getLightEngine();
         this.minLightSection = engine.getMinLightSection();
         if (lightPublished && captureLight && realLight) {
@@ -665,11 +656,8 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
      * <p><b>What it does now.</b> {@link #getBlockTint} is a
      * transcription of {@code calculateBlockTint}: the same box, the same
      * {@code (2r+1)^2} count, the same per-channel integer divide, over
-     * biomes resolved through {@link #pinBiomes()} - the LEVEL's own
-     * {@code BiomeManager}, captured at pin time for its zoom seed and
-     * re-pointed at the pin graph with
-     * {@code BiomeManager.withDifferentSource}, so the zoom is vanilla's
-     * arithmetic on our biome source. The extractor asks for all 256
+     * biomes resolved through {@link #pinBiome} - on 26.4 a plain per-block
+     * lookup over the pin graph (vanilla dropped the biome zoom). The extractor asks for all 256
      * columns of one chunk at one y, so the second such ask builds a
      * SUMMED-AREA TABLE over the {@code (16+2r)^2} pad and every
      * remaining node is four array reads. The SAT is bit-exact, not an
@@ -693,7 +681,6 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
      */
     private final class PinTintView implements BlockAndTintGetter {
         /** The pin graph re-pointed under vanilla's own zoom. */
-        private BiomeManager pinBiomes;
         /** Scratch for {@link #rawColor}; worker thread, one walk. */
         private final BlockPos.MutableBlockPos biomeProbe =
                 new BlockPos.MutableBlockPos();
@@ -820,48 +807,28 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
          * vanilla's box average is an average OF.
          */
         private int rawColor(ColorResolver resolver, int x, int y, int z) {
-            return resolver.getColor(
-                    pinBiomes().getBiome(biomeProbe.set(x, y, z)).value(), x, z);
+            return resolver.getColor(pinBiome(x, y, z).value(), x, z);
         }
 
         /**
-         * The level's {@code BiomeManager} with its noise source swapped
-         * for the pin graph. {@code withDifferentSource} keeps the
-         * {@code biomeZoomSeed}, so {@code getBiome(BlockPos)} runs
-         * vanilla's own quart-to-block zoom (javap: the -2 shift, the
-         * {@code >> 2} quart, and the seeded fuzzy pick among eight
-         * corners) over our biomes.
+         * The pin graph's biome at a BLOCK position. 26.4 stores biomes per
+         * block and dropped the {@code BiomeManager} zoom, so this is a plain
+         * lookup. Outside the graph the column is clamped into the nearest
+         * chunk the graph holds - stepping x first, then z, and the home
+         * chunk is always present, so this terminates - and the position
+         * into that chunk's own columns, because {@code ChunkAccess.getBiome}
+         * masks {@code & 15} rather than clamping and would otherwise WRAP a
+         * foreign column onto a local one silently.
          */
-        private BiomeManager pinBiomes() {
-            BiomeManager built = pinBiomes;
-            if (built == null) {
-                built = levelBiomes.withDifferentSource(this::pinNoiseBiome);
-                pinBiomes = built;
-            }
-            return built;
-        }
-
-        /**
-         * The pin graph as a {@code NoiseBiomeSource}, in QUART
-         * coordinates. Outside the graph the quart is clamped into the
-         * nearest chunk the graph holds - stepping x first, then z, and
-         * the home chunk is always present, so this terminates - and then
-         * into that chunk's own four quarts, because
-         * {@code ChunkAccess.getNoiseBiome} masks {@code & 3} rather than
-         * clamping and would otherwise WRAP a foreign quart onto a local
-         * one silently.
-         */
-        private Holder<Biome> pinNoiseBiome(int qx, int qy, int qz) {
-            int dx = Math.clamp(QuartPos.toSection(qx) - chunkX, -1, 1);
-            int dz = Math.clamp(QuartPos.toSection(qz) - chunkZ, -1, 1);
+        private Holder<Biome> pinBiome(int x, int y, int z) {
+            int dx = Math.clamp(SectionPos.blockToSectionCoord(x) - chunkX, -1, 1);
+            int dz = Math.clamp(SectionPos.blockToSectionCoord(z) - chunkZ, -1, 1);
             // Phase 3: a neighbour whose GEOMETRY is a strip (or, for a
             // corner, nothing at all) can still answer its own biome
             // exactly, from the frozen containers the finish grabbed.
-            // Asked before the clamp below, because the clamp is the
-            // fallback for absence and this is presence.
             ColumnSnapshot.TintBiomes captured = tintAt(dx, dz);
             if (captured != null) {
-                Holder<Biome> exact = captured.noiseBiome(qx, qy, qz);
+                Holder<Biome> exact = captured.biome(x, y, z);
                 if (exact != null) {
                     return exact;
                 }
@@ -880,11 +847,9 @@ final class Pin implements ShellExtractor.NeighborView, ShellExtractor.LightView
                 dx = 0;
                 dz = 0;
             }
-            int baseQx = QuartPos.fromSection(chunkX + dx);
-            int baseQz = QuartPos.fromSection(chunkZ + dz);
-            return owner.getNoiseBiome(
-                    Math.clamp(qx, baseQx, baseQx + 3), qy,
-                    Math.clamp(qz, baseQz, baseQz + 3));
+            int baseX = SectionPos.sectionToBlockCoord(chunkX + dx);
+            int baseZ = SectionPos.sectionToBlockCoord(chunkZ + dz);
+            return owner.getBiome(Math.clamp(x, baseX, baseX + 15), y, Math.clamp(z, baseZ, baseZ + 15));
         }
 
         /** The pin-graph chunk at a one-step offset, or null. */

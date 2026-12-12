@@ -65,7 +65,7 @@ public final class McCompat {
      */
     public static GpuTextureView blockAtlasView() {
         return Minecraft.getInstance().getTextureManager()
-                .getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+                .getTexture(TextureAtlas.LOCATION_BLOCKS).textureView();
     }
 
     /**

@@ -58,3 +58,22 @@ Planned: block-light color in the terrain shader.
 - 2026-11-26: `QuasarPortalHook.fireAfterOpaque` also fires at the TAIL of the opaque `renderGroup` when vanilla drew
   it (26.3, with `MainPassSuspension` like the HEAD path). Right after a portal crossing Meshelium has nothing
   resident and hands the frame to vanilla, so portal views and the crossing stand-in were skipped: a flash.
+
+- 2026-12-12: ported to Minecraft 26.4 (NeoForge 26.4.0.21-beta, Sodium 0.9.4). The canonical target on
+  `quasar/26.4` is `versions/mc26.4`.
+  - 26.4's Vulkan backend begins passes with real `VkRenderPass` objects (`vkCmdBeginRenderPass2`, one per
+    `RenderPassLayout`) instead of dynamic rendering. Meshelium's raw pipelines are now created against
+    `vk/CompatRenderPass`: its own one-subpass (colour, depth) render pass per format pair, built in the same
+    shape as the backend's, which Vulkan's compatibility rules accept inside the backend's passes. Its own
+    passes name a layout from `vk/PassLayouts`.
+  - The main-pass suspension reads 26.4's `FrontendRenderPass` (layout + attachment views) and reopens the
+    pass with the same `COLOR_DEPTH` layout, both attachments loaded.
+  - `VanillaMeshDecoder` reads 26.4's section mesh: a 32-byte face record per quad (packed block offset, tint
+    with NeoForge's alpha byte first, per-corner shade, 8-bit block/sky light pairs, baked-quad index) plus a
+    table of 128-byte baked quads (float position/UV and baked colour per corner), decoded like vanilla's
+    `terrain.vsh` and repacked into the old vertex shape.
+  - Far-field tints read per-block biomes (26.4 dropped the biome zoom and `BiomeManager`); water and lava
+    are single fluids (no `isSame`).
+  - Vanilla's OIT terrain is skipped at `ChunkSectionsToRender.renderLayers` (stage non-null) when Meshelium
+    drew translucent terrain; Sodium 0.9.4's `ChunkRenderer.render` reads the terrain sampler itself.
+  - Untested on a GPU: compiles, mixins/accessors resolve against 26.4 + Sodium 0.9.4, dedicated server boots.

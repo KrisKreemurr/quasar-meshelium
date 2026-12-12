@@ -4,6 +4,9 @@
  */
 package com.deds.meshelium.sodium;
 
+import net.caffeinemc.mods.sodium.client.world.LevelRendererExtension;
+import net.minecraft.client.Minecraft;
+import org.jspecify.annotations.Nullable;
 import com.deds.meshelium.vk.MainPassSuspension;
 import com.deds.meshelium.vk.SodiumTerrainDrawer;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
@@ -59,8 +62,13 @@ public final class MesheliumChunkRenderer extends MesheliumChunkRendererBase imp
     @Override
     public void render(ChunkRenderMatrices matrices, ChunkRenderListIterable renderLists,
             TerrainRenderPass pass, CameraTransform camera, FogParameters fog,
-            boolean useTranslucencySorting, RenderPass renderPass, GpuSampler atlasSampler,
-            GpuBufferSlice globalsUbo, GpuBuffer sectionTimeInfo, OitStage oitStage) {
+            boolean useTranslucencySorting, RenderPass renderPass,
+            GpuBufferSlice globalsUbo, GpuBuffer sectionTimeInfo, @Nullable OitStage oitStage,
+            boolean hasWaterMask) {
+        // Sodium 0.9.4 (26.4) no longer passes the atlas sampler; it reads the level
+        // renderer's terrain sampler itself, and so does this.
+        GpuSampler atlasSampler = ((LevelRendererExtension) Minecraft.getInstance().levelRenderer)
+                .sodium$getTerrainSampler();
         // An OIT stage is a translucent pass by definition, and translucent
         // passes stay with Sodium. wantsDraw is the cheap half of draw's
         // own early-outs, so a pass that would be declined anyway never
@@ -76,6 +84,6 @@ public final class MesheliumChunkRenderer extends MesheliumChunkRendererBase imp
             SodiumTerrainDrawer.reportRung("2"); // an opaque pass handed back whole
         }
         this.delegate.render(matrices, renderLists, pass, camera, fog, useTranslucencySorting,
-                renderPass, atlasSampler, globalsUbo, sectionTimeInfo, oitStage);
+                renderPass, globalsUbo, sectionTimeInfo, oitStage, hasWaterMask);
     }
 }

@@ -971,10 +971,10 @@ public final class SpriteUvResolver {
         if (fluid.isEmpty()) {
             return 0;
         }
-        if (fluid.getType().isSame(Fluids.WATER)) {
+        if (fluid.getType() == Fluids.WATER) {
             return 1;
         }
-        if (fluid.getType().isSame(Fluids.LAVA)) {
+        if (fluid.getType() == Fluids.LAVA) {
             return 2;
         }
         return 3;

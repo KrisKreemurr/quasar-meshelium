@@ -16,15 +16,12 @@ import com.mojang.renderpearl.backend.api.RenderPassBackend;
 import com.mojang.renderpearl.backend.vulkan.VulkanRenderPipeline;
 import com.mojang.renderpearl.frontend.FrontendRenderPass;
 import net.minecraft.client.Minecraft;
-import org.joml.Vector4fc;
 
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Optional;
-import java.util.OptionalDouble;
 
 /**
- * Minecraft 26.3 only: ends vanilla's open main pass around Meshelium's
+ * Minecraft 26.3 and 26.4: ends vanilla's open main pass around Meshelium's
  * own render passes, then reopens it onto the same target so vanilla's
  * frame carries on as if nothing had happened.
  *
@@ -127,9 +124,11 @@ public final class MainPassSuspension implements AutoCloseable {
             RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
             GpuTextureView color = main.getColorTextureView();
             GpuTextureView depth = main.getDepthTextureView();
-            List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> colors = access.meshelium$colorAttachments();
-            if (color == null || depth == null || colors.size() != 1
-                    || colors.get(0).textureView() != color || !access.meshelium$hasDepthAttachment()) {
+            // 26.4: vanilla's main pass is a one-subpass COLOR_DEPTH pass on the main target.
+            List<GpuTextureView> views = access.meshelium$attachmentViews();
+            if (color == null || depth == null || views.size() != 2
+                    || views.get(0) != color || views.get(1) != depth
+                    || pass.layout().subpasses().size() != 1 || access.meshelium$currentSubpassIndex() != 0) {
                 return null; // not the main pass as this class knows it
             }
             RenderPassBackend backend = access.meshelium$backend();
@@ -139,11 +138,13 @@ public final class MainPassSuspension implements AutoCloseable {
             VulkanRenderPipeline pipeline = state.meshelium$pipeline();
             Object[] uniforms = state.meshelium$uniformsSnapshot();
             ByteBuffer constants = state.meshelium$lastPushConstants();
-            RenderPassDescriptor descriptor = new RenderPassDescriptor(
-                    () -> "meshelium: main pass resumed",
-                    List.of(new RenderPassDescriptor.Attachment<>(color, Optional.empty())),
-                    new RenderPassDescriptor.Attachment<>(depth, OptionalDouble.empty()),
-                    access.meshelium$renderArea());
+            // Same layout, both attachments loaded and stored, no clears: the pass carries on.
+            RenderPassDescriptor.Builder builder = RenderPassDescriptor.builder(
+                    () -> "meshelium: main pass resumed", pass.layout());
+            builder.withAttachment(color);
+            builder.withAttachment(depth);
+            RenderPass.RenderArea area = access.meshelium$renderArea();
+            RenderPassDescriptor descriptor = area != null ? builder.build(area) : builder.build();
             CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
             int debugGroups = access.meshelium$pushedDebugGroups();
             // Nothing above touched the pass. From here on it is committed.

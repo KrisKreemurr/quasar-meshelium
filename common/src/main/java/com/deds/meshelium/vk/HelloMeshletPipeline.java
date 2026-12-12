@@ -19,7 +19,6 @@ import org.lwjgl.vulkan.VkPipelineDynamicStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineMultisampleStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRasterizationStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineRenderingCreateInfoKHR;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPipelineViewportStateCreateInfo;
 
@@ -249,13 +248,6 @@ public final class HelloMeshletPipeline {
                     .sType$Default()
                     .pDynamicStates(stack.ints(VK10.VK_DYNAMIC_STATE_SCISSOR, VK10.VK_DYNAMIC_STATE_VIEWPORT));
 
-            // Dynamic rendering: formats read from the REAL attachments by
-            // the caller (Q1.5 — view.texture().getFormat() + VulkanConst.toVk).
-            VkPipelineRenderingCreateInfoKHR renderingInfo = VkPipelineRenderingCreateInfoKHR.calloc(stack)
-                    .sType$Default()
-                    .colorAttachmentCount(1)
-                    .pColorAttachmentFormats(stack.ints(vkColorFormat))
-                    .depthAttachmentFormat(vkDepthFormat);
 
             // --- stages: mesh + fragment ONLY (task stage joins in wave 5).
             VkPipelineShaderStageCreateInfo.Buffer ndcStages =
@@ -267,7 +259,6 @@ public final class HelloMeshletPipeline {
             for (int i = 0; i < 2; i++) {
                 createInfos.get(i)
                         .sType$Default()
-                        .pNext(renderingInfo.address())
                         .pStages(i == 0 ? ndcStages : worldStages)
                         .stageCount(2)
                         // pVertexInputState / pInputAssemblyState stay NULL
@@ -280,7 +271,8 @@ public final class HelloMeshletPipeline {
                         .pColorBlendState(blendState)
                         .pDynamicState(dynamicState)
                         .layout(i == 0 ? ndcPipelineLayout : worldPipelineLayout)
-                        .renderPass(0L); // dynamic rendering — no VkRenderPass
+                        .renderPass(CompatRenderPass.get(device, vkColorFormat, vkDepthFormat))
+                .subpass(0); // 26.4: a VkRenderPass, not dynamic rendering (CompatRenderPass)
             }
 
             LongBuffer pipelines = stack.mallocLong(2);

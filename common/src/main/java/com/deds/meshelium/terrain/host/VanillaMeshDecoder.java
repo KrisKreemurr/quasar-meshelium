@@ -20,7 +20,6 @@ import com.deds.meshelium.terrain.TerrainQuad;
 import com.deds.meshelium.terrain.TerrainVertex;
 
 import com.mojang.renderpearl.api.pipeline.IndexType;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -68,8 +67,11 @@ import java.util.Map;
  */
 final class VanillaMeshDecoder {
 
-    /** Stride of DefaultVertexFormat.BLOCK (recon Q2.2). */
-    static final int BLOCK_STRIDE = 28;
+    /** 26.4 section mesh: bytes per face record (see {@code TerrainRenderPipelineVariant}). */
+    static final int FACE_SIZE = 32;
+    /** 26.4 section mesh: bytes per baked quad (four 32-byte corners). */
+    static final int BAKED_FACE_SIZE = 128;
+    static final int BAKED_CORNER_SIZE = BAKED_FACE_SIZE / 4;
 
     /**
      * Facing snap threshold: dominant axis component² must carry ≥ this
@@ -128,49 +130,104 @@ final class VanillaMeshDecoder {
     private static boolean decodeLayer(ChunkSectionLayer layer, MeshData meshData,
             List<TerrainQuad> out, int[][] appliedOrderOut) {
         MeshData.DrawState drawState = meshData.drawState();
-        // Defensive format gate (ledger 7): identity check against the one
-        // format the offsets below are proven for.
-        if (drawState.format() != DefaultVertexFormat.BLOCK
-                || drawState.format().getVertexSize() != BLOCK_STRIDE) {
+        // 26.4 per-face format (SectionBufferBuilder): one FACE record per quad,
+        // then the section's table of distinct BAKED quads it points into.
+        // Defensive gate: the record sizes the offsets below are proven for.
+        int faceSize = layer.vertexBufferFaceSize();
+        int bakedSize = layer.vertexBufferBakedFaceSize();
+        if (faceSize != FACE_SIZE || bakedSize != BAKED_FACE_SIZE) {
             return false;
         }
         int vertexCount = drawState.vertexCount();
         if (vertexCount <= 0 || (vertexCount & 3) != 0) {
-            return false; // topology QUADS ⇒ multiple of 4 (recon Q2.3)
+            return false; // topology QUADS => multiple of 4
         }
         int quadCount = vertexCount / 4;
 
         ByteBuffer vertices = meshData.vertexBuffer().duplicate().order(ByteOrder.LITTLE_ENDIAN);
         int base = vertices.position();
-        if (vertices.remaining() < quadCount * 4 * BLOCK_STRIDE) {
+        int bakedBase = base + quadCount * FACE_SIZE;
+        if (vertices.limit() < bakedBase) {
             return false;
         }
+        int bakedCount = (vertices.limit() - bakedBase) / BAKED_FACE_SIZE;
 
         boolean translucent = layer.translucent();
         int cutoffIndex = materialCutoffIndex(layer);
 
         // Translucent prefix order = vanilla's own build-time distance sort
-        // (recon Q2.3: sortQuads wrote a back-to-front index buffer against
-        // the camera snapshot doTask took). Reusing it means Meshelium's
-        // prefix carries the exact same camera snapshot semantics without
-        // capturing one itself; wave 7 validates ordering on screen AND
-        // needs the applied order as the resort permutation's seed.
+        // (sortQuads wrote a back-to-front index buffer against the camera
+        // snapshot the compile took). Reusing it means Meshelium's prefix
+        // carries the same camera snapshot semantics without capturing one.
         int[] order = translucent ? sortedQuadOrder(meshData, drawState, quadCount) : null;
         if (translucent && quadCount > 0) {
             appliedOrderOut[0] = order != null ? order : identityOrder(quadCount);
         }
 
+        TerrainVertex[] corners = new TerrainVertex[4];
         for (int i = 0; i < quadCount; i++) {
             int q = order != null ? order[i] : i;
-            int offset = base + q * 4 * BLOCK_STRIDE;
-            TerrainVertex v0 = readVertex(vertices, offset);
-            TerrainVertex v1 = readVertex(vertices, offset + BLOCK_STRIDE);
-            TerrainVertex v2 = readVertex(vertices, offset + 2 * BLOCK_STRIDE);
-            TerrainVertex v3 = readVertex(vertices, offset + 3 * BLOCK_STRIDE);
-            QuadFacing facing = deriveFacing(v0, v1, v2);
-            out.add(new TerrainQuad(facing, translucent, cutoffIndex, true, v0, v1, v2, v3));
+            int face = base + q * FACE_SIZE;
+            int bakedIndex = vertices.getInt(face + 20);
+            if (bakedIndex < 0 || bakedIndex >= bakedCount) {
+                return false; // not the layout this decoder knows; let vanilla draw it
+            }
+            int baked = bakedBase + bakedIndex * BAKED_FACE_SIZE;
+            for (int corner = 0; corner < 4; corner++) {
+                corners[corner] = readCorner(vertices, face, baked + corner * BAKED_CORNER_SIZE, corner);
+            }
+            QuadFacing facing = deriveFacing(corners[0], corners[1], corners[2]);
+            out.add(new TerrainQuad(facing, translucent, cutoffIndex, true,
+                    corners[0], corners[1], corners[2], corners[3]));
         }
         return true;
+    }
+
+    /**
+     * One corner, decoded the way 26.4's {@code terrain.vsh} does: position =
+     * the face's packed block offset + the baked corner's float position; colour
+     * = (tint rgb x per-corner shade, tint alpha) x the baked corner colour; light
+     * = the corner's 8-bit block / sky pair. Repacked into the 26.3 vertex shape
+     * the rest of Meshelium consumes (ABGR colour, light 0..240 + 8 centring).
+     */
+    private static TerrainVertex readCorner(ByteBuffer buf, int face, int bakedCorner, int corner) {
+        int packedPos = buf.getInt(face);
+        // NeoForge writes the tint's alpha at byte 4 and its RGB at bytes 5..7.
+        int tint = buf.getInt(face + 4);
+        int shade = (buf.getInt(face + 8) >>> (8 * corner)) & 0xFF;
+        int lightPair = (int) (buf.getLong(face + 12) >>> (16 * corner)) & 0xFFFF;
+
+        float x = unpackChannel(packedPos) + buf.getFloat(bakedCorner);
+        float y = unpackChannel(packedPos >> 8) + buf.getFloat(bakedCorner + 4);
+        float z = unpackChannel(packedPos >> 16) + buf.getFloat(bakedCorner + 8);
+        float u = buf.getFloat(bakedCorner + 12);
+        float v = buf.getFloat(bakedCorner + 16);
+        int bakedAbgr = buf.getInt(bakedCorner + 20);
+
+        int tintA = tint & 0xFF;
+        int tintR = (tint >>> 8) & 0xFF;
+        int tintG = (tint >>> 16) & 0xFF;
+        int tintB = (tint >>> 24) & 0xFF;
+        int r = mul(mul(tintR, shade), bakedAbgr & 0xFF);
+        int g = mul(mul(tintG, shade), (bakedAbgr >>> 8) & 0xFF);
+        int b = mul(mul(tintB, shade), (bakedAbgr >>> 16) & 0xFF);
+        int a = mul(tintA, (bakedAbgr >>> 24) & 0xFF);
+        int colorAbgr = a << 24 | b << 16 | g << 8 | r;
+
+        int blockRaw = lightPair & 0xFF;
+        int skyRaw = (lightPair >>> 8) & 0xFF;
+        // +8 half-texel centring; codec clamps to [8,248] either way.
+        return new TerrainVertex(x, y, z, u, v, colorAbgr,
+                Math.min(255, blockRaw + 8), Math.min(255, skyRaw + 8));
+    }
+
+    private static float unpackChannel(int packed) {
+        return ((packed & 0xFF) - 7) / 15.0f;
+    }
+
+    /** Two 0..255 channels multiplied as unorms, rounded. */
+    private static int mul(int a, int b) {
+        return (a * b + 127) / 255;
     }
 
     private static int materialCutoffIndex(ChunkSectionLayer layer) {
@@ -180,20 +237,6 @@ final class VanillaMeshDecoder {
             case CUTOUT -> 2;       // pipeline/cutout_terrain: 0.5f (bytecode)
             case TRANSLUCENT -> 1;  // translucent terrain: 0.1f (bytecode)
         };
-    }
-
-    private static TerrainVertex readVertex(ByteBuffer buf, int offset) {
-        float x = buf.getFloat(offset);
-        float y = buf.getFloat(offset + 4);
-        float z = buf.getFloat(offset + 8);
-        int colorAbgr = buf.getInt(offset + 12);
-        float u = buf.getFloat(offset + 16);
-        float v = buf.getFloat(offset + 20);
-        int blockRaw = buf.getShort(offset + 24) & 0xFFFF;
-        int skyRaw = buf.getShort(offset + 26) & 0xFFFF;
-        // +8 half-texel centring; codec clamps to [8,248] either way.
-        return new TerrainVertex(x, y, z, u, v, colorAbgr,
-                Math.min(255, blockRaw + 8), Math.min(255, skyRaw + 8));
     }
 
     /**

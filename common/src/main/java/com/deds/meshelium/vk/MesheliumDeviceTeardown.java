@@ -56,6 +56,7 @@ public final class MesheliumDeviceTeardown {
         VkDevice vk = device.vkDevice();
         HelloMeshletRenderer.destroyDeviceObjects(vk);
         TerrainDrawer.destroyDeviceObjects(vk);
+        CompatRenderPass.destroyDeviceObjects(vk);
         MesheliumTerrainPump.onDeviceClose();
         MesheliumLog.LOGGER.info(
                 "Meshelium device-lifetime objects destroyed at device close (wave-8 sweep)");

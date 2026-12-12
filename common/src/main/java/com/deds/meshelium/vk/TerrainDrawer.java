@@ -2489,7 +2489,7 @@ public final class TerrainDrawer {
         MesheliumGpuTimers.beginOpaque(encoder, frameSerial);
 
         // ---- pass 1: phase A (+ lazy pipeline builds at the seam) ----
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain phase A",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain phase A", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -2525,7 +2525,7 @@ public final class TerrainDrawer {
             final GpuTextureView passColor = rasterColorView;
             final GpuTextureView passDepth = rasterDepthView;
             try (RenderPass pass = encoder.createRenderPass(
-                    () -> "meshelium occlusion depth downsample",
+                    () -> "meshelium occlusion depth downsample", com.deds.meshelium.vk.PassLayouts.of(passColor, passDepth),
                     passColor, Optional.empty(), passDepth, OptionalDouble.of(0.0))) {
                 VulkanRenderPass backendPass =
                         (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
@@ -2539,7 +2539,7 @@ public final class TerrainDrawer {
         final GpuTextureView rasterDepth = rasterDepthView;
 
         // ---- pass 2: region boxes ----
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium occlusion regions",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium occlusion regions", com.deds.meshelium.vk.PassLayouts.of(rasterColor, rasterDepth),
                 rasterColor, Optional.empty(), rasterDepth, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VkCommandBuffer cb = ((VulkanRenderPassAccessor) backendPass).meshelium$commandBuffer();
@@ -2549,7 +2549,7 @@ public final class TerrainDrawer {
         MesheliumGpuTimers.mark(encoder, MesheliumGpuTimers.POINT_AFTER_REGION_RASTER);
 
         // ---- pass 3: section boxes ----
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium occlusion sections",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium occlusion sections", com.deds.meshelium.vk.PassLayouts.of(rasterColor, rasterDepth),
                 rasterColor, Optional.empty(), rasterDepth, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VkCommandBuffer cb = ((VulkanRenderPassAccessor) backendPass).meshelium$commandBuffer();
@@ -2571,7 +2571,7 @@ public final class TerrainDrawer {
         // the translucent carry all run unchanged either way.
         boolean phaseBSkipUnsafe = Boolean.getBoolean("meshelium.occlusion.phaseBSkipUnsafe");
         if (!phaseBSkipUnsafe && !phaseBCpuSkip)
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain phase B",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain phase B", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -3107,7 +3107,7 @@ public final class TerrainDrawer {
             MesheliumGpuTimers.beginOpaque(encoder, frameSerial); // single pass ⇒
                                                                 // "opaqueA" = whole opaque
         }
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain opaque",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain opaque", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -3333,7 +3333,7 @@ public final class TerrainDrawer {
             MesheliumGpuTimers.beginOpaque(encoder, frameSerial); // single pass ⇒
                                                                 // "opaqueA" = whole opaque
         }
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain opaque",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain opaque", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -3621,7 +3621,7 @@ public final class TerrainDrawer {
         try {
             CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
             GpuBufferSlice sceneSlice = uploadScene(encoder, cam, atlasView.getWidth(0), atlasView.getHeight(0));
-            try (RenderPass pass = encoder.createRenderPass(() -> "quasar portal translucent",
+            try (RenderPass pass = encoder.createRenderPass(() -> "quasar portal translucent", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                     colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
                 VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
                 VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -4087,7 +4087,7 @@ public final class TerrainDrawer {
                 atlasView.getWidth(0), atlasView.getHeight(0));
 
         MesheliumGpuTimers.beginTranslucent(encoder, frameSerial);
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain translucent",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium terrain translucent", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;

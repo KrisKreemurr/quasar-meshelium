@@ -1039,7 +1039,7 @@ public final class SodiumTerrainDrawer {
         long timerSerial = ++timerPasses;
         MesheliumGpuTimers.beginOpaque(encoder, timerSerial);
 
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain opaque",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain opaque", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -3919,7 +3919,7 @@ public final class SodiumTerrainDrawer {
         s.timerSerial = ++timerPasses;
         MesheliumGpuTimers.beginOpaque(encoder, s.timerSerial);
 
-        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain 1a",
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain 1a", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -4034,7 +4034,7 @@ public final class SodiumTerrainDrawer {
             // recorded it in pass 1a (PROPERTY_MERGE_PHASE_A) ----
             try {
                 if (!s.frameCutoutPhaseARecorded) {
-                    try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain 1b",
+                    try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain 1b", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                             colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
                         VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
                         VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
@@ -4087,7 +4087,7 @@ public final class SodiumTerrainDrawer {
                         final GpuTextureView passColor = rc;
                         final GpuTextureView passDepth = rd;
                         try (RenderPass pass = encoder.createRenderPass(
-                                () -> "meshelium occlusion depth downsample",
+                                () -> "meshelium occlusion depth downsample", com.deds.meshelium.vk.PassLayouts.of(passColor, passDepth),
                                 passColor, Optional.empty(), passDepth, OptionalDouble.of(0.0))) {
                             VulkanRenderPass backendPass =
                                     (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
@@ -4101,7 +4101,7 @@ public final class SodiumTerrainDrawer {
                     final GpuTextureView rasterDepth = rd;
 
                     // ---- pass 2: region boxes ----
-                    try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium occlusion regions",
+                    try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium occlusion regions", com.deds.meshelium.vk.PassLayouts.of(rasterColor, rasterDepth),
                             rasterColor, Optional.empty(), rasterDepth, OptionalDouble.empty())) {
                         VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
                         VkCommandBuffer cb = ((VulkanRenderPassAccessor) backendPass).meshelium$commandBuffer();
@@ -4111,7 +4111,7 @@ public final class SodiumTerrainDrawer {
                     MesheliumGpuTimers.mark(encoder, MesheliumGpuTimers.POINT_AFTER_REGION_RASTER);
 
                     // ---- pass 3: section boxes (writes curStamps) ----
-                    try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium occlusion sections",
+                    try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium occlusion sections", com.deds.meshelium.vk.PassLayouts.of(rasterColor, rasterDepth),
                             rasterColor, Optional.empty(), rasterDepth, OptionalDouble.empty())) {
                         VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
                         VkCommandBuffer cb = ((VulkanRenderPassAccessor) backendPass).meshelium$commandBuffer();
@@ -4125,7 +4125,7 @@ public final class SodiumTerrainDrawer {
                     // Measurement only (DIAG_EMPTY_PASSES): N passes that
                     // draw nothing, so the phase-B segment prices a pass.
                     for (int i = 0; i < DIAG_EMPTY_PASSES; i++) {
-                        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium diag empty pass",
+                        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium diag empty pass", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
                             // Vanilla begins and ends the pass; nothing is recorded inside.
                             ((RenderPassAccessor) pass).meshelium$backend();
@@ -4137,7 +4137,7 @@ public final class SodiumTerrainDrawer {
                     // provably draws zero sections (contract section 7.4);
                     // passes 1-3, the stamps and the stats CB ran regardless.
                     if (!s.frameSkipPhaseB) {
-                        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain phase B",
+                        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium sodium terrain phase B", com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
                                 colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
                             VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
                             VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
