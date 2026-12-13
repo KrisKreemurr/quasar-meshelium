@@ -2113,6 +2113,9 @@ public final class TerrainDrawer {
             MesheliumLog.LOGGER.error(
                     "Meshelium terrain draw failed; vanilla terrain resumes for this session "
                             + "(first and only report)", t);
+            // Vanilla's own copy of the terrain may have been suppressed for this
+            // world; without asking for it back the world draws nothing at all.
+            com.deds.meshelium.terrain.host.VanillaUploadSeam.demote("Meshelium draw failed: " + t);
             return notePrepOutcome(false);
         }
     }
@@ -3756,6 +3759,9 @@ public final class TerrainDrawer {
             MesheliumLog.LOGGER.error(
                     "Meshelium translucent draw failed; vanilla terrain resumes for this session "
                             + "(first and only report)", t);
+            // Vanilla's own copy of the terrain may have been suppressed for this
+            // world; without asking for it back the world draws nothing at all.
+            com.deds.meshelium.terrain.host.VanillaUploadSeam.demote("Meshelium draw failed: " + t);
             if (prepSkippedSerial == frameSerial && opaqueOwnedSerial == frameSerial) {
                 countPrepSkipHole();
             }

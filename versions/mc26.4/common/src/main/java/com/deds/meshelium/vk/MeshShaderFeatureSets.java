@@ -79,6 +79,18 @@ public final class MeshShaderFeatureSets {
             Set.of(MeshShaderDeviceSupport.MEMORY_BUDGET_EXTENSION),
             Set.of());
 
+    /**
+     * VK_KHR_push_descriptor. Every Meshelium terrain pipeline binds its
+     * buffers with vkCmdPushDescriptorSetKHR. Up to 26.3 vanilla enabled the
+     * extension itself; 26.4's backend no longer does, so without asking for
+     * it here the function pointer is null and the first terrain draw throws.
+     * Extension only (no feature struct).
+     */
+    public static final FeatureSet PUSH_DESCRIPTORS = new FeatureSet(
+            "Meshelium push descriptors",
+            Set.of("VK_KHR_push_descriptor"),
+            Set.of());
+
     private MeshShaderFeatureSets() {
     }
 
@@ -93,6 +105,7 @@ public final class MeshShaderFeatureSets {
     public static List<FeatureSet> optional() {
         List<FeatureSet> out = new ArrayList<>(5);
         out.add(MESH_SHADERS);
+        out.add(PUSH_DESCRIPTORS);
         out.add(FRAGMENT_STORES_AND_ATOMICS);
         out.add(CONDITIONAL_RENDERING);
         out.add(MEMORY_BUDGET);
@@ -121,6 +134,17 @@ public final class MeshShaderFeatureSets {
             taskShader = supported.contains(MeshShaderDeviceSupport.TASK_SHADER_FEATURE);
         }
         boolean meshEnabled = enabled.contains(MESH_SHADERS);
+        if (meshEnabled && !enabled.contains(PUSH_DESCRIPTORS)) {
+            // The terrain pipelines cannot bind anything without push
+            // descriptors, so mesh shaders alone are no use: Meshelium stays
+            // off and vanilla draws (its uploads are never suppressed).
+            MesheliumLog.LOGGER.warn(
+                    "Meshelium: VK_KHR_push_descriptor was not enabled on this device; "
+                            + "Meshelium terrain stays off and vanilla draws the world");
+            meshEnabled = false;
+            meshShader = false;
+            taskShader = false;
+        }
         if (meshEnabled != (meshShader && taskShader)) {
             // Vanilla's verdict and ours disagree; vanilla's is what the
             // device was created with, so it wins, and the disagreement is
