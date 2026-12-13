@@ -19,6 +19,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Minecraft 26.3 only: where Meshelium draws translucent terrain when
@@ -86,6 +87,23 @@ abstract class LevelRendererTranslucencyMixin {
                     this.chunkLayerSampler, McCompat.blockAtlasView())) {
                 TerrainKillSwitch.noteTranslucentUnderImprovedTransparency();
             }
+        }
+    }
+
+    /**
+     * Quasar MC (26.4): while the upload seam is suppressing vanilla's terrain uploads, every vanilla section mesh is
+     * empty, so the per-frame walk over the visible sections that builds vanilla's draw lists (section lookups, slice
+     * lookups, hashing, list building) produces nothing anyone draws: Meshelium draws the terrain from its own arena
+     * and never reads those lists. Profiled at ~8 % of the render thread in a forest (most visible sections). Skip it
+     * then; the moment the seam demotes (vanilla rebuilding, vanillaHasGeometry), vanilla builds its lists again.
+     */
+    @Inject(method = "extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I", at = @At("HEAD"), cancellable = true)
+    private void meshelium$skipEmptyVanillaLists(boolean respectTranslucentOrder, java.util.List<?> sectionInfos,
+            java.util.Map<?, ?> drawGroups, CallbackInfoReturnable<Integer> cir) {
+        if (com.deds.meshelium.terrain.host.VanillaUploadSeam.armed()
+                && !com.deds.meshelium.terrain.host.VanillaUploadSeam.vanillaHasGeometry()
+                && TerrainKillSwitch.armed()) {
+            cir.setReturnValue(0);
         }
     }
 }
