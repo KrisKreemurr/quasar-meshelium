@@ -63,12 +63,15 @@ abstract class LevelRendererTranslucencyMixin {
 
     @Inject(
             method = "executeSolid(Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;"
+                    + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender$ImprovedFogTextures;"
                     + "Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher$PreparedFrame;"
-                    + "Lcom/mojang/renderpearl/api/commands/RenderPass;)V",
+                    + "Lcom/mojang/renderpearl/api/commands/RenderPass;Z)V",
             at = @At("TAIL")
     )
+    // 26.4 (NeoForge 26.4.0.21+): executeSolid also takes the improved-fog textures and the water-mask flag
     private void meshelium$translucentBeforeOit(ChunkSectionsToRender sections,
-            FeatureRenderDispatcher.PreparedFrame frame, RenderPass pass, CallbackInfo ci) {
+            ChunkSectionsToRender.ImprovedFogTextures improvedFogTextures,
+            FeatureRenderDispatcher.PreparedFrame frame, RenderPass pass, boolean hasWaterMask, CallbackInfo ci) {
         if (!Minecraft.getInstance().gameRenderer.useImprovedTransparency()) {
             return; // classic: renderGroup(TRANSLUCENT) follows and the kill switch takes it
         }

@@ -240,13 +240,14 @@ abstract class FarFieldFogMixin {
     @Inject(
             method = "setupFog(Lnet/minecraft/client/Camera;I"
                     + "Lnet/minecraft/client/DeltaTracker;F"
-                    + "Lnet/minecraft/client/multiplayer/ClientLevel;)"
+                    + "Lnet/minecraft/client/multiplayer/ClientLevel;Z)"
                     + "Lnet/minecraft/client/renderer/fog/FogData;",
             at = @At("RETURN")
     )
+    // 26.4: setupFog gained a trailing boolean shouldCreateBossFog
     private void meshelium$coverFarField(Camera camera, int renderDistanceChunks,
             DeltaTracker deltaTracker, float worldDarkening, ClientLevel level,
-            CallbackInfoReturnable<FogData> cir) {
+            boolean shouldCreateBossFog, CallbackInfoReturnable<FogData> cir) {
         if (meshelium$farFogHookBroken) {
             return;
         }
