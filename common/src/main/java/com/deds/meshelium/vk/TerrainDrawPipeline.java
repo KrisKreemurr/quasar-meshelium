@@ -196,6 +196,31 @@ public final class TerrainDrawPipeline {
         return pipeline;
     }
 
+    /// Quasar MC lit-shadows-1: compiled with QUASAR_LIT (sun shadows in the fragment stage, bindings 13-21)
+    private boolean quasarLit;
+
+    public boolean quasarLit() {
+        return quasarLit;
+    }
+
+    /// set only around {@link #createLit}: createInternal/build read it (the long parameter lists stay untouched)
+    private static boolean buildingLit;
+
+    /** Quasar MC lit-shadows-1: the opaque terrain pipeline with sun shadows in its fragment stage. */
+    public static TerrainDrawPipeline createLit(VkDevice device, int vkColorFormat, int vkDepthFormat,
+            int workgroupQuads, int taskWgSections, int visMaskRegions, boolean taskCull,
+            boolean extendedLists) {
+        buildingLit = true;
+        try {
+            TerrainDrawPipeline p = create(device, vkColorFormat, vkDepthFormat, workgroupQuads, taskWgSections,
+                    visMaskRegions, taskCull, extendedLists);
+            p.quasarLit = true;
+            return p;
+        } finally {
+            buildingLit = false;
+        }
+    }
+
     public long pipelineLayout() {
         return pipelineLayout;
     }
@@ -501,6 +526,8 @@ public final class TerrainDrawPipeline {
                 // Wave-10: flips terrain.task's binding-8 declaration to an
                 // unsized read-only SSBO (extended render distance).
                 Map.entry("MESHELIUM_LISTS_SSBO", extendedLists ? "1" : "0"),
+                // Quasar MC lit-shadows-1: sun shadows in the fragment stage (opaque variants built by createLit)
+                Map.entry("QUASAR_LIT", buildingLit && !translucent && !sodium ? "1" : "0"),
                 // Measurement-only diagnostic (parity-breaking by design,
                 // never a setting): stubs the mesh stage's lightmap fetches
                 // to white so one A/B run bounds the whole lightmap cost
@@ -568,6 +595,10 @@ public final class TerrainDrawPipeline {
             // Quasar MC: binding 12 = block-light color (mesh stage), every non-Sodium variant.
             boolean quasarColor = !sodium;
             if (quasarColor) bindingCount++;
+            // Quasar MC lit-shadows-1: 13 shadow uniforms, 14-16 block bit maps, 17-21 shadow maps (fragment stage)
+            boolean quasarLitLayout = buildingLit && !translucent && !sodium;
+            int litFirst = bindingCount;
+            if (quasarLitLayout) bindingCount += 9;
             VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(bindingCount, stack);
             int sceneStages = taskCull ? (taskStage | meshStage | fragStage) : (meshStage | fragStage);
             // Binding 0 is the arena, now one element per block. Compiled
@@ -628,7 +659,13 @@ public final class TerrainDrawPipeline {
                 binding(bindings.get(8), 10, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, meshStage);
             }
             if (quasarColor) {
-                binding(bindings.get(bindingCount - 1), 12, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, meshStage);
+                binding(bindings.get(litFirst - 1), 12, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, meshStage);
+            }
+            if (quasarLitLayout) {
+                for (int i = 0; i < 4; i++)
+                    binding(bindings.get(litFirst + i), 13 + i, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, fragStage);
+                for (int i = 0; i < 5; i++)
+                    binding(bindings.get(litFirst + 4 + i), 17 + i, VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, fragStage);
             }
             VkDescriptorSetLayoutCreateInfo setLayoutInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack)
                     .sType$Default()

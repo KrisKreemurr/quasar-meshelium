@@ -986,6 +986,12 @@ public final class TerrainDrawer {
     /** Wave-10: the MESHELIUM_LISTS_SSBO=1 task variant (extended worlds). */
     private static TerrainDrawPipeline taskPipelineExt;
     private static TerrainDrawPipeline cpuPipeline;
+    // Quasar MC lit-shadows-1: the same three opaque variants with sun shadows in the fragment stage
+    private static TerrainDrawPipeline taskPipelineLit, taskPipelineExtLit, cpuPipelineLit;
+    /// this main-view frame's shadow inputs (QuasarSunShadow), or null: the opaque passes use the lit variants
+    private static Object[] quasarLitFrame;
+    /// the lit variant failed to build (logged once): unlit terrain for the rest of the session, Meshelium stays on
+    private static boolean quasarLitBroken;
     private static TerrainDrawPipeline translucentPipeline;
     /**
      * Wave-10 per-world SSBO rings for the per-frame mask/occlusion lists
@@ -2079,7 +2085,16 @@ public final class TerrainDrawer {
         }
         try {
             long t0 = System.nanoTime();
-            boolean owned = drawOpaqueInner(sections, atlasSampler, atlasView);
+            // Quasar MC lit-shadows-1: the main view only (portal views and shadow-map draws have their own entries)
+            quasarLitFrame = quasarPortalPass || quasarLitBroken ? null
+                    : com.deds.meshelium.quasar.QuasarSunShadow.frame(camera);
+            boolean owned;
+            try {
+                owned = drawOpaqueInner(sections, atlasSampler, atlasView);
+                if (owned && quasarLitFrame != null) com.deds.meshelium.quasar.QuasarSunShadow.drewLit = true;
+            } finally {
+                quasarLitFrame = null;
+            }
             // Wave-7 coupling marker: translucent may own THIS frame only
             // when opaque did (they share depth-authorship semantics).
             opaqueOwnedSerial = owned ? frameSerial : -1;
@@ -4476,7 +4491,10 @@ public final class TerrainDrawer {
     private static TerrainDrawPipeline pipelineFor(VulkanRenderPassAccessor vkPass,
             GpuTextureView colorView, GpuTextureView depthView, boolean taskCull,
             boolean extLists) {
-        TerrainDrawPipeline p = taskCull ? (extLists ? taskPipelineExt : taskPipeline) : cpuPipeline;
+        boolean lit = quasarLitFrame != null;
+        TerrainDrawPipeline p = lit
+                ? (taskCull ? (extLists ? taskPipelineExtLit : taskPipelineLit) : cpuPipelineLit)
+                : (taskCull ? (extLists ? taskPipelineExt : taskPipeline) : cpuPipeline);
         if (p == null) {
             int vkColorFormat = VulkanConst.toVk(colorView.texture().getFormat());
             int vkDepthFormat = VulkanConst.toVk(depthView.texture().getFormat());
@@ -4530,6 +4548,24 @@ public final class TerrainDrawer {
                         MESH_OUTPUT_LOCATIONS, MESH_OUTPUT_LOCATIONS * 4,
                         caps.maxMeshOutputComponents());
             }
+            if (lit) {
+                try {
+                    p = TerrainDrawPipeline.createLit(vkPass.meshelium$device().vkDevice(),
+                            vkColorFormat, vkDepthFormat, wg, tws, MAX_MASK_REGIONS, taskCull, extLists);
+                } catch (Throwable t) {
+                    MesheliumLog.LOGGER.error("Quasar lit shadows: the lit terrain pipeline failed to build; "
+                            + "terrain stays unlit this session", t);
+                    quasarLitBroken = true;
+                    quasarLitFrame = null;
+                    return pipelineFor(vkPass, colorView, depthView, taskCull, extLists);
+                }
+                if (taskCull) {
+                    if (extLists) taskPipelineExtLit = p;
+                    else taskPipelineLit = p;
+                } else {
+                    cpuPipelineLit = p;
+                }
+            } else {
             p = TerrainDrawPipeline.create(vkPass.meshelium$device().vkDevice(),
                     vkColorFormat, vkDepthFormat, wg, tws, MAX_MASK_REGIONS, taskCull, extLists);
             if (taskCull) {
@@ -4540,6 +4576,7 @@ public final class TerrainDrawer {
                 }
             } else {
                 cpuPipeline = p;
+            }
             }
             MesheliumLog.LOGGER.info(
                     "Meshelium terrain pipeline created (color format {}, depth format {}, {} quads/workgroup, "
@@ -4593,8 +4630,13 @@ public final class TerrainDrawer {
             VkDescriptorImageInfo.Buffer atlasInfo = imageInfo(stack, atlasView, atlasSampler);
             VkDescriptorImageInfo.Buffer lightmapInfo = imageInfo(stack, lightmapView, lightmapSampler);
 
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(taskMode ? 13 : 8, stack);
+            Object[] litFrame = p.quasarLit() ? quasarLitFrame : null;
+            if (p.quasarLit() && litFrame == null)
+                throw new IllegalStateException("lit terrain pipeline bound without this frame's shadow inputs");
+            int baseWrites = taskMode ? 13 : 8;
+            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(baseWrites + (litFrame != null ? 9 : 0), stack);
             quasarColorWrite(stack, writes.get(taskMode ? 12 : 7), arenaBlocks[0]);
+            if (litFrame != null) quasarLitWrites(stack, writes, baseWrites, litFrame);
             bufferWrite(writes.get(0), 0, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, arenaInfo);
             bufferWrite(writes.get(1), 1, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sceneInfo);
             bufferWrite(writes.get(2), 2, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, projectionInfo);
@@ -4648,6 +4690,20 @@ public final class TerrainDrawer {
      * tints when that equals 1 or 2, which is why {@link com.deds.meshelium.quasar.QuasarColorLight} failing
      * also means the color path is skipped in practice).
      */
+    /** Quasar MC lit-shadows-1: bindings 13-21 from Quasium's frame (see QuasarSunShadow's F_* order). */
+    private static void quasarLitWrites(MemoryStack stack, VkWriteDescriptorSet.Buffer writes, int first, Object[] f) {
+        for (int i = 0; i < 4; i++) {
+            GpuBufferSlice b = (GpuBufferSlice) f[com.deds.meshelium.quasar.QuasarSunShadow.F_UNIFORMS + i];
+            bufferWrite(writes.get(first + i), 13 + i, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                    bufferInfo(stack, ((VulkanGpuBuffer) b.buffer()).vkBuffer(), b.offset(), b.length()));
+        }
+        GpuSampler sampler = (GpuSampler) f[com.deds.meshelium.quasar.QuasarSunShadow.F_SAMPLER];
+        for (int i = 0; i < 5; i++) {
+            GpuTextureView v = (GpuTextureView) f[com.deds.meshelium.quasar.QuasarSunShadow.F_PLAYER_MAP + i];
+            imageWrite(writes.get(first + 4 + i), 17 + i, imageInfo(stack, v, sampler));
+        }
+    }
+
     private static void quasarColorWrite(MemoryStack stack, VkWriteDescriptorSet write, long fallback) {
         long buf = com.deds.meshelium.quasar.QuasarColorLight.vkBuffer();
         bufferWrite(write, 12, VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,

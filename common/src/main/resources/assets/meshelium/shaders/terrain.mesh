@@ -779,6 +779,28 @@ vec4 sampleLightmapQuasar(uvec4 v, vec3 pos, vec3 n) {
 #define QUASAR_SAMPLE_LIGHTMAP(v, pos, n) sampleLightmap(v)
 #endif
 
+#if QUASAR_LIT && !MESHELIUM_TRANSLUCENT
+// Quasar MC lit-shadows-1: the share of this corner's light a sun shadow can't take away (its block light, as a
+// fraction of all its light). It rides in vertexColor.a (always 1 on opaque terrain); the fragment stage keeps at
+// least this much in shade, so torches and lava stay lit where the sun is blocked.
+float quasarSunFloor(uvec4 v, vec3 pos, vec3 n) {
+#if !MESHELIUM_SODIUM && !MESHELIUM_LIGHT_STUB
+    uint blockByte = quasarDynamicLight((v.y >> 24) & 0xFFu, pos, n);
+#else
+    uint blockByte = (v.y >> 24) & 0xFFu;
+#endif
+    uint skyByte = (v.z >> 24) & 0xFFu;
+    vec3 all = textureLod(Sampler2, vec2(float(blockByte), float(skyByte)) / 256.0, 0.0).rgb;
+    vec3 blockOnly = textureLod(Sampler2, vec2(float(blockByte), 8.0) / 256.0, 0.0).rgb;
+    float a = max(all.r, max(all.g, all.b));
+    float b = max(blockOnly.r, max(blockOnly.g, blockOnly.b));
+    return a > 1.0e-4 ? clamp(b / a, 0.0, 1.0) : 1.0;
+}
+#define QUASAR_SUN_FLOOR(v, pos, n) quasarSunFloor(v, pos, n)
+#else
+#define QUASAR_SUN_FLOOR(v, pos, n) 1.0
+#endif
+
 // One quad's 4 vertices + 2 triangles into output slot `slot` (wave-4 body
 // verbatim, hoisted so all three variants share the parity-proven math).
 void meshelium_emitQuad(uint slot, uint quad, vec3 origin) {
@@ -848,12 +870,18 @@ void meshelium_emitQuad(uint slot, uint quad, vec3 origin) {
         texFog[vi] = vec4(decodeVertexUV(v), length(pos), max(length(pos.xz), abs(pos.y)));
 #endif
         vertexColor[vi] = vec4(decodeVertexColor(v), 1.0) * QUASAR_SAMPLE_LIGHTMAP(v, pos, quasarN);
+#if QUASAR_LIT && !MESHELIUM_TRANSLUCENT
+        vertexColor[vi].a = QUASAR_SUN_FLOOR(v, pos, quasarN);
+#endif
 #else
         // Write order preserved from the shipped shader so that the A/B
         // lever reproduces its SPIR-V byte for byte (shader_parity.sh).
         sphericalVertexDistance[vi] = length(pos);
         cylindricalVertexDistance[vi] = max(length(pos.xz), abs(pos.y));
         vertexColor[vi] = vec4(decodeVertexColor(v), 1.0) * QUASAR_SAMPLE_LIGHTMAP(v, pos, quasarN);
+#if QUASAR_LIT && !MESHELIUM_TRANSLUCENT
+        vertexColor[vi].a = QUASAR_SUN_FLOOR(v, pos, quasarN);
+#endif
         texCoord0[vi] = decodeVertexUV(v);
 #endif
         materialBits[vi] = (v.y >> 16) & 0xFFu; // flat; provoking vertices

@@ -98,6 +98,132 @@ layout(location = 5) flat in vec4 spriteRect;
 
 layout(location = 0) out vec4 fragColor;
 
+#if QUASAR_LIT
+// ---- Quasar MC lit-shadows-1: sun shadows in the terrain shader (Quasium "Shadow Method: Lit") ----
+// The same maps and the same math as Quasium's full-screen pass (player_shadow.fsh, world part, hard style), but
+// evaluated while the surface is drawn: only the share of the light the sun gives is dimmed (vertexColor.a carries the
+// block-light share from the mesh stage), and before fog. Layout must match player_shadow.fsh's ShadowUniforms.
+layout(set = 0, binding = 13, std140) uniform ShadowUniforms {
+    mat4 uInvViewProj;
+    mat4 uShadowViewProj;
+    vec4 uCamFrac;
+    vec4 uParams;      // x strength, y depth bias, z normal offset, w soft radius
+    vec4 uScreen;      // xy screen size, z style, w 1 / player map size
+    vec4 uSun;         // xyz towards the sun
+    vec4 uMap;         // xyz camera block corner in the block map, w block shadows on
+    vec4 uMap2;        // y near fade end, z shadow distance
+    mat4 uTerrainViewProj;
+    vec4 uTerrainParams; // x 1/size, y valid, z normal offset, w blend to the upper map
+    mat4 uTerrainViewProj2;
+    mat4 uFarViewProj;
+    vec4 uFarParams;     // x 1/size, y valid, z normal offset, w depth bias
+    vec4 uShadowTint;
+    mat4 uInsetViewProj[4];
+    vec4 uInsetParams;
+    vec4 uBody;
+    mat4 uEntViewProj;
+    vec4 uEntParams;     // x 1/size, y valid, z normal offset, w depth bias
+};
+layout(set = 0, binding = 14, std140) uniform BlockSolid { uvec4 solidBits[2048]; };
+layout(set = 0, binding = 15, std140) uniform BlockLeaves { uvec4 leafBits[2048]; };
+layout(set = 0, binding = 16, std140) uniform BlockSkyHi { uvec4 skyHiBits[2048]; };
+layout(set = 0, binding = 17) uniform sampler2D ShadowDepth;
+layout(set = 0, binding = 18) uniform sampler2D TerrainDepth;
+layout(set = 0, binding = 19) uniform sampler2D TerrainDepth2;
+layout(set = 0, binding = 20) uniform sampler2D FarDepth;
+layout(set = 0, binding = 21) uniform sampler2D EntityFar;
+
+// alpha the lit terrain leaves in the picture: Quasium's full-screen pass skips these pixels (already shaded) and
+// writes alpha back to 1
+const float QUASAR_LIT_MARK = 254.0 / 255.0;
+
+bool quasarMapBit(bool roofLayer, ivec3 c) {
+    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(64)))) return false;
+    int i = c.x + 64 * (c.z + 64 * c.y);
+    int w = i >> 5;
+    uint bit = 1u << uint(i & 31);
+    uint word = roofLayer ? leafBits[w >> 2][w & 3] : solidBits[w >> 2][w & 3];
+    return (word & bit) != 0u;
+}
+
+bool quasarSkyHiBit(ivec3 c) {
+    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(64)))) return false;
+    int i = c.x + 64 * (c.z + 64 * c.y);
+    int w = i >> 5;
+    return (skyHiBits[w >> 2][w & 3] & (1u << uint(i & 31))) != 0u;
+}
+
+float quasarSkyStepFactor(ivec3 c) {
+    int step = (quasarMapBit(true, c) ? 1 : 0) + (quasarSkyHiBit(c) ? 2 : 0);
+    return step == 0 ? 1.0 : step == 1 ? 0.75 : step == 2 ? 0.4 : 0.0;
+}
+
+float quasarSkyShadowFactor(vec3 pos) {
+    if (uMap.w < 0.5) return 1.0;
+    vec3 m = pos + uCamFrac.xyz + uMap.xyz - 0.5;
+    ivec3 b = ivec3(floor(m));
+    vec3 f = m - floor(m);
+    float sum = 0.0, wsum = 0.0;
+    for (int i = 0; i < 8; i++) {
+        ivec3 o = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        ivec3 c = b + o;
+        if (quasarMapBit(false, c)) continue;
+        vec3 wv = mix(1.0 - f, f, vec3(o));
+        float w = wv.x * wv.y * wv.z;
+        sum += w * quasarSkyStepFactor(c);
+        wsum += w;
+    }
+    if (wsum < 1e-4) return quasarSkyStepFactor(ivec3(floor(pos + uCamFrac.xyz + uMap.xyz)));
+    return sum / wsum;
+}
+
+// 2x2 at half-pixel offsets around the point (the hard style's filter)
+float quasarMapCoverage(sampler2D map, mat4 viewProj, vec3 pos, float texel, float bias) {
+    vec4 sc = viewProj * vec4(pos, 1.0);
+    vec3 sn = sc.xyz / sc.w;
+    if (abs(sn.x) >= 1.0 || abs(sn.y) >= 1.0) return 0.0;
+    vec2 uv = 0.5 + 0.5 * sn.xy;
+    float ref = sn.z + bias;
+    float hits = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 o = vec2((i & 1) == 0 ? -0.5 : 0.5, (i & 2) == 0 ? -0.5 : 0.5) * texel;
+        hits += textureLod(map, uv + o, 0.0).r > ref ? 1.0 : 0.0;
+    }
+    return hits * 0.25;
+}
+
+// how much of the sun this surface point misses (0 lit .. 1 fully shaded), as Quasium's world pass computes it
+float quasarSunCoverage(vec3 p, vec3 nrm) {
+    float cov = quasarMapCoverage(ShadowDepth, uShadowViewProj, p + nrm * uParams.z, uScreen.w, uParams.y);
+    if (cov < 1.0 && uEntParams.y > 0.5)
+        cov = max(cov, quasarMapCoverage(EntityFar, uEntViewProj, p + nrm * uEntParams.z, uEntParams.x, uEntParams.w));
+    if ((uTerrainParams.y > 0.5 || uFarParams.y > 0.5) && cov < 1.0) {
+        float dist = length(p.xz);
+        float nearW = uTerrainParams.y > 0.5 ? 1.0 - smoothstep(uMap2.y - 8.0, uMap2.y, dist) : 0.0;
+        float tc = 0.0;
+        if (nearW > 0.0) {
+            vec3 q = p + nrm * uTerrainParams.z;
+            float a = quasarMapCoverage(TerrainDepth, uTerrainViewProj, q, uTerrainParams.x, uParams.y);
+            if (uTerrainParams.w > 0.0)
+                a = mix(a, quasarMapCoverage(TerrainDepth2, uTerrainViewProj2, q, uTerrainParams.x, uParams.y), uTerrainParams.w);
+            tc += nearW * a;
+        }
+        float farFade = uFarParams.y > 0.5 ? 1.0 - smoothstep(uMap2.z - 16.0, uMap2.z, dist) : 0.0;
+        if (farFade > 0.0) {
+            vec3 q = p + nrm * uFarParams.z;
+            if (nearW < 1.0)
+                tc += (1.0 - nearW) * farFade * quasarMapCoverage(FarDepth, uFarViewProj, q, uFarParams.x, uFarParams.w);
+            // big distant casters (a mountain, a ravine wall) still shade the near area
+            if (nearW > 0.0)
+                tc = max(tc, farFade * quasarMapCoverage(FarDepth, uFarViewProj, q, uFarParams.x, uFarParams.w * 160.0));
+        }
+        cov = max(cov, tc);
+    }
+    if (cov > 0.0) cov *= quasarSkyShadowFactor(p + nrm * 0.5);
+    return cov;
+}
+#endif
+
 // Wrap a greedy-merged quad's coordinate back inside its sprite.
 //
 // The merged quad keeps ONE tile's UVs and carries a tile count, {1,2,4,8,16}
@@ -254,6 +380,14 @@ const float ALPHA_CUTOFFS[3] = float[](0.0, 0.1, 0.5);
 // samples; ShellMesher.quad() carries the corrected measurement table.
 
 void main() {
+#if QUASAR_LIT
+    // surface position (camera-relative) and face direction, before any discard (derivatives)
+    vec2 quasarNdc = gl_FragCoord.xy / uScreen.xy * 2.0 - 1.0;
+    vec4 quasarP4 = uInvViewProj * vec4(quasarNdc, gl_FragCoord.z, 1.0);
+    vec3 quasarP = quasarP4.xyz / quasarP4.w;
+    vec3 quasarN = cross(dFdx(quasarP), dFdy(quasarP));
+    float quasarSunFloorV = vertexColor.a;
+#endif
 #if MESHELIUM_PACKED_VARYINGS
     vec2 texCoord0 = texFog.xy;
     float sphericalVertexDistance = texFog.z;
@@ -261,6 +395,11 @@ void main() {
 #endif
     vec2 TextureSize = SceneMisc.xy;
     vec2 pixelSize = 1.0f / TextureSize;
+#if QUASAR_LIT
+    // vertexColor.a holds the sun floor on this variant, not an alpha (opaque terrain's alpha is always 1)
+    vec4 quasarVertexColor = vec4(vertexColor.rgb, 1.0);
+#define vertexColor quasarVertexColor
+#endif
     // Unmerged quads take the vanilla-verbatim path untouched: the packed
     // pair is index 0, which is repeat (1,1), the branch is flat (the pair
     // rides in materialBits, a flat varying, so it is uniform across the
@@ -301,6 +440,28 @@ void main() {
     if (color.a < ALPHA_CUTOFFS[materialBits & 3u]) {
         discard;
     }
+#endif
+#if QUASAR_LIT
+#undef vertexColor
+    // only the sun's share of the light: at least the block-light share stays (torches in shade), before fog
+    if (uParams.x > 0.0 && dot(quasarN, quasarN) > 1e-20) {
+        vec3 nrm = normalize(quasarN);
+        if (dot(nrm, quasarP) > 0.0) nrm = -nrm; // face the camera
+        vec3 an = abs(nrm);
+        if (max(an.x, max(an.y, an.z)) > 0.75) { // block faces: the clean axis
+            vec3 axis = an.x >= an.y && an.x >= an.z ? vec3(1.0, 0.0, 0.0)
+                    : (an.y >= an.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0));
+            nrm = axis * sign(dot(nrm, axis));
+        }
+        if (dot(nrm, uSun.xyz) >= 0.02) {
+            float cov = quasarSunCoverage(quasarP, nrm);
+            if (cov > 0.0) {
+                vec3 shade = 1.0 - uParams.x * cov * (1.0 - uShadowTint.rgb);
+                color.rgb *= max(shade, vec3(quasarSunFloorV));
+            }
+        }
+    }
+    color.a = QUASAR_LIT_MARK;
 #endif
     fragColor = apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
 }
