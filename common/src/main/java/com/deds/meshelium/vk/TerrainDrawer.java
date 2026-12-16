@@ -3525,10 +3525,128 @@ public final class TerrainDrawer {
         quasarPortalWidth = width;
         quasarPortalHeight = height;
         try {
+            // portal-gpu-cull-1: real portal views (not the sun shadow-map draws, which keep faces by the light's
+            // direction) go through the task stage like the main view; a failure latches back to the CPU path
+            if (!com.deds.meshelium.quasar.QuasarPortalHook.lightFacing && !quasarPortalTaskBroken
+                    && snap.sectionRecordsHandle() != 0L && !Boolean.getBoolean(PROPERTY_CPU_CULL)
+                    && !"false".equals(System.getProperty("meshelium.quasarPortalTaskCull"))) {
+                try {
+                    return quasarDrawPortalTaskCulled(snap, cam, sampler, colorView, depthView, atlas, lightmapView);
+                } catch (GpuDeviceLossException t) {
+                    throw t;
+                } catch (Throwable t) {
+                    quasarPortalTaskBroken = true;
+                    MesheliumLog.LOGGER.error("[Quasar Portals] GPU-culled portal terrain failed; using the CPU path "
+                            + "for this session", t);
+                }
+            }
             return drawCpuCulled(snap, cam, sampler, colorView, depthView, atlas, lightmapView);
         } finally {
             quasarPortalPass = false;
         }
+    }
+
+    private static boolean quasarPortalTaskBroken;
+    private static float[] quasarPortalOrigins = new float[3 * 64];
+    private static int[] quasarPortalMeta = new int[2 * 64];
+    private static int quasarPortalTaskViews;
+
+    /** Portal views drawn through the GPU-culled path (F3 / diagnostics). */
+    public static int quasarPortalTaskViews() {
+        return quasarPortalTaskViews;
+    }
+
+    /**
+     * portal-gpu-cull-1: a portal view through the task stage. The CPU only tests whole regions (8x4x8 sections)
+     * against the portal's frustum and render distance and records one dispatch per region with no visibility mask
+     * (MaskSlot = none: fail open); the task stage then tests every section against the portal camera's own render
+     * frustum and facing, exactly as for the main view. Uses its own scratch arrays and binds no main-view masks,
+     * occlusion stamps or stats, so the main view's culling state and memo are untouched.
+     */
+    private static boolean quasarDrawPortalTaskCulled(TerrainResidency.DrawSnapshot snap, CameraRenderState cam,
+            GpuSampler atlasSampler, GpuTextureView colorView, GpuTextureView depthView, GpuTextureView atlasView,
+            GpuTextureView lightmapView) {
+        int regionCount = snap.regionCount();
+        int[] rd = snap.regionData();
+        Frustum frustum = cam.cullFrustum;
+        double camX = cam.pos.x;
+        double camY = cam.pos.y;
+        double camZ = cam.pos.z;
+        int camSx = cam.blockPos.getX() >> 4;
+        int camSz = cam.blockPos.getZ() >> 4;
+        int radius = quasarPortalRadius;
+        int wgSections = taskWorkgroupSections();
+        int dispatched = 0;
+        int sections = 0;
+        for (int r = 0; r < regionCount; r++) {
+            int ro = r * TerrainResidency.DrawSnapshot.REGION_STRIDE;
+            int count = rd[ro + 4];
+            if (count <= 0) {
+                continue;
+            }
+            int rx = rd[ro + 1];
+            int ry = rd[ro + 2];
+            int rz = rd[ro + 3];
+            // render distance: the nearest section of the region (regions are 8 sections wide in x and z)
+            int dx = camSx < rx * 8 ? rx * 8 - camSx : Math.max(0, camSx - (rx * 8 + 7));
+            int dz = camSz < rz * 8 ? rz * 8 - camSz : Math.max(0, camSz - (rz * 8 + 7));
+            if (dx > radius || dz > radius) {
+                continue;
+            }
+            double bx = rx * 128.0;
+            double by = ry * 64.0;
+            double bz = rz * 128.0;
+            if (!frustum.isVisible(new AABB(bx, by, bz, bx + 128.0, by + 64.0, bz + 128.0))) {
+                continue;
+            }
+            if ((dispatched + 1) * 3 > quasarPortalOrigins.length) {
+                quasarPortalOrigins = Arrays.copyOf(quasarPortalOrigins, quasarPortalOrigins.length * 2);
+                quasarPortalMeta = Arrays.copyOf(quasarPortalMeta, quasarPortalMeta.length * 2);
+            }
+            quasarPortalOrigins[dispatched * 3] = (float) (bx - camX);
+            quasarPortalOrigins[dispatched * 3 + 1] = (float) (by - camY);
+            quasarPortalOrigins[dispatched * 3 + 2] = (float) (bz - camZ);
+            quasarPortalMeta[dispatched * 2] = rd[ro];
+            quasarPortalMeta[dispatched * 2 + 1] = (count + wgSections - 1) / wgSections;
+            sections += count;
+            dispatched++;
+        }
+        quasarPortalSections = sections; // sections sent to the task stage (it culls further on the GPU)
+        quasarPortalTaskViews++;
+        if (dispatched == 0) {
+            return true;
+        }
+        CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+        GpuBufferSlice sceneSlice = uploadScene(encoder, cam, atlasView.getWidth(0), atlasView.getHeight(0));
+        try (RenderPass pass = encoder.createRenderPass(() -> "meshelium portal terrain opaque",
+                com.deds.meshelium.vk.PassLayouts.of(colorView, depthView),
+                colorView, Optional.empty(), depthView, OptionalDouble.empty())) {
+            VulkanRenderPass backendPass = (VulkanRenderPass) ((RenderPassAccessor) pass).meshelium$backend();
+            VulkanRenderPassAccessor vkPass = (VulkanRenderPassAccessor) backendPass;
+            VkCommandBuffer cb = vkPass.meshelium$commandBuffer();
+            TerrainDrawPipeline p = pipelineFor(vkPass, colorView, depthView, true, false);
+            VK10.vkCmdBindPipeline(cb, VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, p.pipeline());
+            pushDescriptors(cb, p, snap.arenaBlockHandles(), sceneSlice,
+                    atlasView, atlasSampler, lightmapView,
+                    snap.sectionRecordsHandle(), null, 0L, 0L, 0L);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                ByteBuffer push = stack.calloc(TerrainDrawPipeline.PUSH_BYTES);
+                int pushStages = p.pushStageFlags();
+                for (int r = 0; r < dispatched; r++) {
+                    push.putFloat(0, quasarPortalOrigins[r * 3]);
+                    push.putFloat(4, quasarPortalOrigins[r * 3 + 1]);
+                    push.putFloat(8, quasarPortalOrigins[r * 3 + 2]);
+                    push.putInt(12, quasarPortalMeta[r * 2]);   // RegionIndex
+                    push.putInt(16, NO_MASK_SLOT);              // no mask: every section, then the GPU frustum
+                    push.putInt(20, MODE_MASK);                 // VisMode 0
+                    push.putInt(24, 0);
+                    push.putInt(28, 0);                         // no stats
+                    VK10.vkCmdPushConstants(cb, p.pipelineLayout(), pushStages, 0, push);
+                    EXTMeshShader.vkCmdDrawMeshTasksEXT(cb, quasarPortalMeta[r * 2 + 1], 1, 1);
+                }
+            }
+        }
+        return true;
     }
 
     /** Quasar MC: translucent sections drawn by the last portal translucent pass (F3). */
